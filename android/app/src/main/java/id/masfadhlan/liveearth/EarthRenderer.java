@@ -75,10 +75,11 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
             "    lights *= .45 + .55*smoothstep(0.,.35,z);\n" +
             "    float lamb = max(l,0.);\n" +
             "    vec3 cloudLit = vec3(1.,.99,.97)*(0.05 + 1.0*pow(lamb,.6));\n" +
-            "    vec3 cloudNight = vec3(.018,.024,.05);\n" +
+            "    vec3 cloudNight = vec3(.075,.09,.135);   // faint, moonlit grey-blue like night photos from orbit\n" +
             "    vec3 surface = mix(nightBase, lit, dayAmt);\n" +
             "    vec3 cloudCol = mix(cloudNight, cloudLit, dayAmt) + vec3(1.,.55,.3)*exp(-pow(l/.06,2.))*.12;\n" +
             "    lights *= 1. - cl*.8;\n" +
+            "    lights += vec3(1.,.55,.25)*glow*cl*.35*dark;   // city light glowing through cloud\n" +
             "    col = mix(surface, cloudCol, cl) + lights*(1.-dayAmt) + twi*(1.-dayAmt*.6)*(1.-cl*.5);\n" +
             "    float rim = pow(1.-z,2.5);\n" +
             "    col += vec3(.35,.6,1.)*rim*smoothstep(-.25,.35,l)*.9;\n" +

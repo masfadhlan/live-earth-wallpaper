@@ -103,10 +103,11 @@ void main(){
 
     float lamb = max(l,0.);
     vec3 cloudLit = vec3(1.,.99,.97)*(0.05 + 1.0*pow(lamb,.6));
-    vec3 cloudNight = vec3(.018,.024,.05);
+    vec3 cloudNight = vec3(.075,.09,.135);   // faint, moonlit grey-blue like night photos from orbit
     vec3 surface = mix(nightBase, lit, dayAmt);
     vec3 cloudCol = mix(cloudNight, cloudLit, dayAmt) + vec3(1.,.55,.3)*exp(-pow(l/.06,2.))*.12;
-    lights *= 1. - cl*.8;                     // clouds veil the city lights
+    lights *= 1. - cl*.8;
+    lights += vec3(1.,.55,.25)*glow*cl*.35*dark;   // city light glowing through cloud
     col = mix(surface, cloudCol, cl) + lights*(1.-dayAmt) + twi*(1.-dayAmt*.6)*(1.-cl*.5);
     float rim = pow(1.-z,2.5);
     col += vec3(.35,.6,1.)*rim*smoothstep(-.25,.35,l)*.9;
