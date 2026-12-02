@@ -8,6 +8,11 @@ Live wallpaper bumi real-time untuk Android. Bumi berpusat di lokasi kamu (defau
 2. Install (izinkan "Install unknown apps" untuk browser/file manager).
 3. Buka aplikasi **Live Earth** → layar pasang wallpaper terbuka → **Set wallpaper**.
 
+Buka aplikasi **Live Earth** untuk melihat status, memberi izin lokasi, dan memasang wallpaper.
+
+- **Lokasi otomatis (GPS/jaringan, perkiraan ±1 km):** bumi berpusat di lokasi kamu. Agar wallpaper bisa memperbarui lokasi sendiri, pilih izin lokasi "sepanjang waktu"; kalau tidak, lokasi diperbarui setiap kali aplikasi dibuka.
+- **Awan live:** citra inframerah global NOAA/NESDIS GMGSI (gabungan satelit GOES, Meteosat, Himawari) dari NOAA nowCOAST, diunduh tiap jam saat Wi-Fi (opsional tiap 3 jam via data seluler). Di daerah kutub (>70°) dan saat belum ada data, dipakai peta awan statis.
+
 APK dibangun otomatis oleh GitHub Actions setiap ada perubahan di folder `android/`. Lokasi dan pengaturan ada di `android/app/src/main/java/id/masfadhlan/liveearth/EarthRenderer.java`.
 
 ## Cara pakai di HP (versi web)

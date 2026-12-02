@@ -20,8 +20,6 @@ import javax.microedition.khronos.opengles.GL10;
 public class EarthRenderer implements GLSurfaceView.Renderer {
 
     // ===== Settings =====
-    static final double LAT = -7.2575;    // Surabaya
-    static final double LON = 112.7521;
     // Home screen: whole globe. Lock screen: close-up (like iPhone Astronomy).
     static final float HOME_SIZE = 0.86f, HOME_Y = 0.50f;   // size = fraction of width, Y: 0 top, 1 bottom
     static final float LOCK_SIZE = 2.00f, LOCK_Y = 0.74f;
@@ -40,7 +38,7 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
             "precision highp float;\n" +
             "varying vec2 uv;\n" +
             "uniform sampler2D dayT, lightsT, glowT, cloudT;\n" +
-            "uniform float cloudAmt;\n" +
+            "uniform float cloudAmt, cloudLive;\n" +
             "uniform vec2 res; uniform float rad; uniform vec2 ctr;\n" +
             "uniform vec3 E, N, F, S;\n" +
             "const float PI = 3.14159265;\n" +
@@ -63,7 +61,7 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
             "    float city = texture2D(lightsT,t).r;\n" +
             "    float glow = texture2D(glowT,t).r;\n" +
             "    float cl = texture2D(cloudT,t).r;\n" +
-            "    cl = smoothstep(.12,.85,cl)*cloudAmt*smoothstep(.97,.82,abs(w.z));\n" +
+            "    cl = (cloudLive > .5 ? cl : smoothstep(.12,.85,cl))*cloudAmt*smoothstep(.97,.82,abs(w.z));\n" +
             "    float l = dot(w,S);\n" +
             "    float dayAmt = smoothstep(-.06,.14,l);\n" +
             "    vec3 lit = day*(0.06 + 1.05*pow(max(l,0.),.75));\n" +
@@ -96,6 +94,14 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
             "}\n";
 
     private final Context context;
+    private volatile double lat, lon;
+    private volatile boolean reloadClouds = false;
+    private boolean cloudsAreLive = false;
+    private int cloudTex = 0;
+
+    public void setLocation(double la, double lo) { lat = la; lon = lo; }
+    /** Re-read the cloud map (live file or static asset) on the next frame. */
+    public void requestCloudReload() { reloadClouds = true; }
     private int program;
     private int width = 1, height = 1;
     private final FloatBuffer quad;
@@ -137,6 +143,8 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
 
     public EarthRenderer(Context context) {
         this.context = context.getApplicationContext();
+        lat = Store.lat(this.context);
+        lon = Store.lon(this.context);
         float[] v = {-1, -1, 1, -1, -1, 1, 1, 1};
         quad = ByteBuffer.allocateDirect(v.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
         quad.put(v).position(0);
@@ -154,6 +162,7 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
         GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, maxSize, 0);
         int[] ids = new int[TEX.length];
         GLES20.glGenTextures(TEX.length, ids, 0);
+        cloudTex = ids[3];
         for (int i = 0; i < TEX.length; i++) {
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + i);
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ids[i]);
@@ -161,6 +170,11 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_REPEAT);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+            if (i == 3) {   // clouds: live satellite map if we have a fresh one
+                GLES20.glUniform1i(GLES20.glGetUniformLocation(program, SAMPLERS[i]), i);
+                uploadClouds(maxSize[0]);
+                continue;
+            }
             Bitmap bmp = load(TEX[i], maxSize[0]);
             if (bmp != null) {
                 if (i == 0) {
@@ -172,6 +186,29 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
             }
             GLES20.glUniform1i(GLES20.glGetUniformLocation(program, SAMPLERS[i]), i);
         }
+    }
+
+    /** Upload the live cloud file if usable, otherwise the static asset. Texture unit 3 must be bound. */
+    private void uploadClouds(int maxSize) {
+        cloudsAreLive = false;
+        if (Store.liveCloudsUsable(context)) {
+            try {
+                byte[] data = new byte[Store.CLOUD_W * Store.CLOUD_H];
+                try (java.io.DataInputStream in = new java.io.DataInputStream(
+                        new java.io.FileInputStream(Store.cloudFile(context)))) { in.readFully(data); }
+                ByteBuffer buf = ByteBuffer.allocateDirect(data.length);
+                buf.put(data).position(0);
+                GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1);
+                GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, Store.CLOUD_W, Store.CLOUD_H, 0,
+                        GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, buf);
+                cloudsAreLive = true;
+                return;
+            } catch (Exception e) {
+                Log.w(TAG, "live clouds unreadable, using static", e);
+            }
+        }
+        Bitmap bmp = load("clouds.jpg", maxSize);
+        if (bmp != null) { uploadLuminance(bmp); bmp.recycle(); }
     }
 
     /** Upload only the red channel of a grayscale bitmap (1 byte per pixel instead of 4). */
@@ -225,7 +262,15 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
     @Override
     public void onDrawFrame(GL10 unused) {
         GLES20.glUseProgram(program);
-        double la = Math.toRadians(LAT), lo = Math.toRadians(LON);
+        if (reloadClouds) {
+            reloadClouds = false;
+            int[] maxSize = new int[1];
+            GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, maxSize, 0);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE3);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, cloudTex);
+            uploadClouds(maxSize[0]);
+        }
+        double la = Math.toRadians(lat), lo = Math.toRadians(lon);
         double[] sun = subsolar(System.currentTimeMillis());
 
         u2("res", width, height);
@@ -235,6 +280,7 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
         u1("rad", Math.min(width, height * 0.95f) * v[0] / 2f);
         u2("ctr", width / 2f, height * (1f - v[1]));
         u1("cloudAmt", CLOUDS);
+        u1("cloudLive", cloudsAreLive ? 1f : 0f);
         u3("E", -Math.sin(lo), Math.cos(lo), 0);
         u3("N", -Math.sin(la) * Math.cos(lo), -Math.sin(la) * Math.sin(lo), Math.cos(la));
         u3("F", Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la));

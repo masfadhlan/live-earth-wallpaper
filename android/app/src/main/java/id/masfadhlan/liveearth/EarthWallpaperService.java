@@ -34,6 +34,37 @@ public class EarthWallpaperService extends WallpaperService {
         private EarthRenderer renderer;
         private boolean visible;
         private boolean pendingWake;   // screen went off; play the zoom-in on the next wake
+        private long seenCloudFetched = -1;
+        private boolean seenCloudsUsable;
+
+        private static final long LOCATION_INTERVAL = 30 * 60_000L;
+        private final Runnable maybeUpdate = this::maybeUpdate;
+
+        /** Pick up changes made by the settings screen, expire stale live clouds. */
+        private void syncFromStore() {
+            Context c = EarthWallpaperService.this;
+            renderer.setLocation(Store.lat(c), Store.lon(c));
+            long f = Store.cloudFetched(c);
+            boolean usable = Store.liveCloudsUsable(c);
+            if (f != seenCloudFetched || usable != seenCloudsUsable) {
+                if (seenCloudFetched != -1) renderer.requestCloudReload();
+                seenCloudFetched = f;
+                seenCloudsUsable = usable;
+            }
+        }
+
+        /** Refresh location (every 30 min) and satellite clouds (hourly on Wi-Fi) when due. */
+        private void maybeUpdate() {
+            if (isPreview()) return;
+            Context c = EarthWallpaperService.this;
+            long now = System.currentTimeMillis();
+            if (Locator.hasPermission(c) && now - Store.locTried(c) > LOCATION_INTERVAL) {
+                Locator.update(c, changed -> { if (changed) { syncFromStore(); requestRender(); } });
+            }
+            if (CloudFetcher.due(c)) {
+                CloudFetcher.fetch(c, updated -> { if (updated) { syncFromStore(); requestRender(); } });
+            }
+        }
         private final Handler handler = new Handler(Looper.getMainLooper());
 
         private final Runnable tick = new Runnable() {
@@ -68,6 +99,9 @@ public class EarthWallpaperService extends WallpaperService {
                         pendingWake = false;
                         renderer.animateTo(HOME_SIZE, HOME_Y, UNLOCK_MS);
                         runAnimation(UNLOCK_MS);
+                        // after the unlock zoom, so downloads/processing never stutter the animation
+                        handler.removeCallbacks(maybeUpdate);
+                        handler.postDelayed(maybeUpdate, UNLOCK_MS + 1500);
                         break;
                 }
             }
@@ -108,6 +142,8 @@ public class EarthWallpaperService extends WallpaperService {
         public void onCreate(SurfaceHolder surfaceHolder) {
             super.onCreate(surfaceHolder);
             renderer = new EarthRenderer(EarthWallpaperService.this);
+            seenCloudFetched = Store.cloudFetched(EarthWallpaperService.this);
+            seenCloudsUsable = Store.liveCloudsUsable(EarthWallpaperService.this);
             if (!isPreview() && isLocked()) renderer.setPose(LOCK_SIZE, LOCK_Y);
 
             glView = new WallpaperGLSurfaceView(EarthWallpaperService.this);
@@ -138,7 +174,9 @@ public class EarthWallpaperService extends WallpaperService {
             // The GL surface and textures are kept alive while hidden (no onPause), so showing the
             // wallpaper again is instant. Nothing is drawn while hidden, so this costs no battery.
             if (isVisible) {
+                syncFromStore();
                 if (isLocked()) startWakeZoom();
+                else { handler.removeCallbacks(maybeUpdate); handler.postDelayed(maybeUpdate, 3000); }
                 glView.requestRender();
                 handler.postDelayed(tick, REFRESH_MS);
             }
@@ -148,6 +186,7 @@ public class EarthWallpaperService extends WallpaperService {
         public void onDestroy() {
             handler.removeCallbacks(tick);
             handler.removeCallbacks(stopAnim);
+            handler.removeCallbacks(maybeUpdate);
             if (!isPreview()) {
                 try { unregisterReceiver(screenReceiver); } catch (Exception ignored) { }
             }
