@@ -1,13 +1,23 @@
 package id.masfadhlan.liveearth;
 
+import android.app.KeyguardManager;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.opengl.GLSurfaceView;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.service.wallpaper.WallpaperService;
 import android.view.SurfaceHolder;
 
-/** Live wallpaper that draws the Earth with OpenGL ES 2 and redraws every 30 s. */
+import static id.masfadhlan.liveearth.EarthRenderer.*;
+
+/**
+ * Live wallpaper that draws the Earth with OpenGL ES 2.
+ * Lock screen shows a close-up; unlocking zooms out to the whole globe (iPhone-style).
+ */
 public class EarthWallpaperService extends WallpaperService {
 
     @Override
@@ -17,13 +27,47 @@ public class EarthWallpaperService extends WallpaperService {
 
     class GLEngine extends Engine {
         private static final long REFRESH_MS = 30_000;
+        private static final long WAKE_MS = 1100;    // zoom-in when the screen turns on
+        private static final long UNLOCK_MS = 1300;  // zoom-out after unlocking
 
         private WallpaperGLSurfaceView glView;
+        private EarthRenderer renderer;
+        private boolean visible;
         private final Handler handler = new Handler(Looper.getMainLooper());
+
         private final Runnable tick = new Runnable() {
             @Override public void run() {
                 if (glView != null) glView.requestRender();
                 handler.postDelayed(this, REFRESH_MS);
+            }
+        };
+        private final Runnable stopAnim = () -> {
+            if (glView != null) glView.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
+        };
+
+        private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) {
+                String a = i.getAction();
+                if (a == null || renderer == null) return;
+                switch (a) {
+                    case Intent.ACTION_SCREEN_OFF:
+                        // Get ready for the next wake-up: close-up, no animation
+                        renderer.animateFromTo(LOCK_SIZE, LOCK_Y, LOCK_SIZE, LOCK_Y, 0);
+                        break;
+                    case Intent.ACTION_SCREEN_ON:
+                        if (isLocked()) {
+                            renderer.animateFromTo(WAKE_SIZE, WAKE_Y, LOCK_SIZE, LOCK_Y, WAKE_MS);
+                            runAnimation(WAKE_MS);
+                        } else {
+                            renderer.animateFromTo(HOME_SIZE, HOME_Y, HOME_SIZE, HOME_Y, 0);
+                            requestRender();
+                        }
+                        break;
+                    case Intent.ACTION_USER_PRESENT:
+                        renderer.animateTo(HOME_SIZE, HOME_Y, UNLOCK_MS);
+                        runAnimation(UNLOCK_MS);
+                        break;
+                }
             }
         };
 
@@ -34,22 +78,54 @@ public class EarthWallpaperService extends WallpaperService {
             void destroy() { super.onDetachedFromWindow(); }
         }
 
-        @Override
-        public void onCreate(SurfaceHolder surfaceHolder) {
-            super.onCreate(surfaceHolder);
-            glView = new WallpaperGLSurfaceView(EarthWallpaperService.this);
-            glView.setEGLContextClientVersion(2);
-            glView.setPreserveEGLContextOnPause(true);
-            glView.setRenderer(new EarthRenderer(EarthWallpaperService.this));
-            glView.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
+        private boolean isLocked() {
+            KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+            return km != null && km.isKeyguardLocked();
+        }
+
+        private void requestRender() {
+            if (glView != null && visible) glView.requestRender();
+        }
+
+        private void runAnimation(long ms) {
+            if (glView == null) return;
+            handler.removeCallbacks(stopAnim);
+            glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
+            handler.postDelayed(stopAnim, ms + 150);
         }
 
         @Override
-        public void onVisibilityChanged(boolean visible) {
-            super.onVisibilityChanged(visible);
+        public void onCreate(SurfaceHolder surfaceHolder) {
+            super.onCreate(surfaceHolder);
+            renderer = new EarthRenderer(EarthWallpaperService.this);
+            if (!isPreview() && isLocked()) renderer.animateFromTo(LOCK_SIZE, LOCK_Y, LOCK_SIZE, LOCK_Y, 0);
+
+            glView = new WallpaperGLSurfaceView(EarthWallpaperService.this);
+            glView.setEGLContextClientVersion(2);
+            glView.setPreserveEGLContextOnPause(true);
+            glView.setRenderer(renderer);
+            glView.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
+
+            if (!isPreview()) {
+                IntentFilter f = new IntentFilter();
+                f.addAction(Intent.ACTION_SCREEN_ON);
+                f.addAction(Intent.ACTION_SCREEN_OFF);
+                f.addAction(Intent.ACTION_USER_PRESENT);
+                if (Build.VERSION.SDK_INT >= 33) {
+                    registerReceiver(screenReceiver, f, Context.RECEIVER_EXPORTED);
+                } else {
+                    registerReceiver(screenReceiver, f);
+                }
+            }
+        }
+
+        @Override
+        public void onVisibilityChanged(boolean isVisible) {
+            super.onVisibilityChanged(isVisible);
+            visible = isVisible;
             if (glView == null) return;
             handler.removeCallbacks(tick);
-            if (visible) {
+            if (isVisible) {
                 glView.onResume();
                 glView.requestRender();
                 handler.postDelayed(tick, REFRESH_MS);
@@ -61,6 +137,10 @@ public class EarthWallpaperService extends WallpaperService {
         @Override
         public void onDestroy() {
             handler.removeCallbacks(tick);
+            handler.removeCallbacks(stopAnim);
+            if (!isPreview()) {
+                try { unregisterReceiver(screenReceiver); } catch (Exception ignored) { }
+            }
             if (glView != null) glView.destroy();
             super.onDestroy();
         }

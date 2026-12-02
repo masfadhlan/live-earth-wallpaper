@@ -22,8 +22,10 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
     // ===== Settings =====
     static final double LAT = -7.2575;    // Surabaya
     static final double LON = 112.7521;
-    static final float GLOBE_SIZE = 0.86f; // fraction of screen width
-    static final float GLOBE_Y = 0.50f;    // 0 = top, 1 = bottom
+    // Home screen: whole globe. Lock screen: close-up (like iPhone Astronomy).
+    static final float HOME_SIZE = 0.86f, HOME_Y = 0.50f;   // size = fraction of width, Y: 0 top, 1 bottom
+    static final float LOCK_SIZE = 2.00f, LOCK_Y = 0.74f;
+    static final float WAKE_SIZE = 1.70f, WAKE_Y = 0.70f;   // starting point of the wake-up zoom-in
     static final float CLOUDS = 0.9f;      // 0 = none, 1 = full
     // ====================
 
@@ -97,6 +99,32 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
     private int program;
     private int width = 1, height = 1;
     private final FloatBuffer quad;
+
+    // Zoom animation state (set from the main thread, read on the GL thread)
+    private volatile float fromSize = HOME_SIZE, fromY = HOME_Y, toSize = HOME_SIZE, toY = HOME_Y;
+    private volatile long animStart = 0, animDur = 1;
+
+    /** Animate to a view. durationMs = 0 jumps immediately. */
+    public synchronized void animateTo(float size, float y, long durationMs) {
+        float[] cur = current(System.currentTimeMillis());
+        fromSize = cur[0]; fromY = cur[1];
+        toSize = size; toY = y;
+        animStart = System.currentTimeMillis();
+        animDur = Math.max(durationMs, 1);
+    }
+
+    /** Jump to start, then animate to target. */
+    public synchronized void animateFromTo(float s0, float y0, float s1, float y1, long durationMs) {
+        fromSize = s0; fromY = y0; toSize = s1; toY = y1;
+        animStart = System.currentTimeMillis();
+        animDur = Math.max(durationMs, 1);
+    }
+
+    private float[] current(long now) {
+        float t = Math.min(1f, Math.max(0f, (now - animStart) / (float) animDur));
+        float e = t < .5f ? 4 * t * t * t : 1 - (float) Math.pow(-2 * t + 2, 3) / 2; // ease in-out cubic
+        return new float[]{fromSize + (toSize - fromSize) * e, fromY + (toY - fromY) * e};
+    }
 
     public EarthRenderer(Context context) {
         this.context = context.getApplicationContext();
@@ -175,8 +203,9 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
         double[] sun = subsolar(System.currentTimeMillis());
 
         u2("res", width, height);
-        u1("rad", Math.min(width, height * 0.95f) * GLOBE_SIZE / 2f);
-        u2("ctr", width / 2f, height * (1f - GLOBE_Y));
+        float[] v = current(System.currentTimeMillis());
+        u1("rad", Math.min(width, height * 0.95f) * v[0] / 2f);
+        u2("ctr", width / 2f, height * (1f - v[1]));
         u1("cloudAmt", CLOUDS);
         u3("E", -Math.sin(lo), Math.cos(lo), 0);
         u3("N", -Math.sin(la) * Math.cos(lo), -Math.sin(la) * Math.sin(lo), Math.cos(la));
