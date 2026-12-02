@@ -1,0 +1,212 @@
+package id.masfadhlan.liveearth;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.opengl.GLES20;
+import android.opengl.GLSurfaceView;
+import android.opengl.GLUtils;
+import android.util.Log;
+
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+
+import javax.microedition.khronos.egl.EGLConfig;
+import javax.microedition.khronos.opengles.GL10;
+
+/** Draws the globe: real sun position, city lights at night, clouds. */
+public class EarthRenderer implements GLSurfaceView.Renderer {
+
+    // ===== Settings =====
+    static final double LAT = -7.2575;    // Surabaya
+    static final double LON = 112.7521;
+    static final float GLOBE_SIZE = 0.86f; // fraction of screen width
+    static final float GLOBE_Y = 0.50f;    // 0 = top, 1 = bottom
+    static final float CLOUDS = 0.9f;      // 0 = none, 1 = full
+    // ====================
+
+    private static final String TAG = "LiveEarth";
+    private static final String[] TEX = {"day.jpg", "lights.jpg", "glow.jpg", "clouds.jpg"};
+    private static final String[] SAMPLERS = {"dayT", "lightsT", "glowT", "cloudT"};
+
+    private static final String VS =
+            "attribute vec2 p;varying vec2 uv;void main(){uv=p;gl_Position=vec4(p,0.,1.);}";
+
+    private static final String FS =
+            "precision highp float;\n" +
+            "varying vec2 uv;\n" +
+            "uniform sampler2D dayT, lightsT, glowT, cloudT;\n" +
+            "uniform float cloudAmt;\n" +
+            "uniform vec2 res; uniform float rad; uniform vec2 ctr;\n" +
+            "uniform vec3 E, N, F, S;\n" +
+            "const float PI = 3.14159265;\n" +
+            "vec2 toUV(vec3 w){\n" +
+            "  float la = asin(clamp(w.z,-1.,1.)), lo = atan(w.y,w.x);\n" +
+            "  return vec2((lo+PI)/(2.*PI), (PI*.5-la)/PI);\n" +
+            "}\n" +
+            "void main(){\n" +
+            "  vec2 px = (uv*.5+.5)*res;\n" +
+            "  vec2 d = (px-ctr)/rad;\n" +
+            "  float r = length(d);\n" +
+            "  vec3 col = vec3(0.);\n" +
+            "  float aa = 1.5/rad;\n" +
+            "  if (r < 1.+aa) {\n" +
+            "    float rr = min(r,1.);\n" +
+            "    float z = sqrt(max(0.,1.-rr*rr));\n" +
+            "    vec3 w = normalize(d.x*E + d.y*N + z*F);\n" +
+            "    vec2 t = toUV(w);\n" +
+            "    vec3 day = texture2D(dayT,t).rgb;\n" +
+            "    float city = texture2D(lightsT,t).r;\n" +
+            "    float glow = texture2D(glowT,t).r;\n" +
+            "    float cl = texture2D(cloudT,t).r;\n" +
+            "    cl = smoothstep(.12,.85,cl)*cloudAmt*smoothstep(.97,.82,abs(w.z));\n" +
+            "    float l = dot(w,S);\n" +
+            "    float dayAmt = smoothstep(-.06,.14,l);\n" +
+            "    vec3 lit = day*(0.06 + 1.05*pow(max(l,0.),.75));\n" +
+            "    vec3 twi = vec3(1.,.5,.2)*exp(-pow((l+.01)/.045,2.))*.10;\n" +
+            "    vec3 nightBase = day*vec3(.03,.045,.12) + vec3(.003,.005,.018);\n" +
+            "    float rnd = fract(sin(dot(floor(t*vec2(683.,341.)),vec2(12.9898,78.233)))*43758.55);\n" +
+            "    float dark = smoothstep(.02,-.21,l);\n" +
+            "    float on = smoothstep(rnd*.7, rnd*.7+.3, dark);\n" +
+            "    vec3 lights = vec3(1.,.80,.48)*pow(city,1.15)*2.6*on\n" +
+            "                + vec3(1.,.60,.26)*glow*glow*.75*dark;\n" +
+            "    lights *= .45 + .55*smoothstep(0.,.35,z);\n" +
+            "    float lamb = max(l,0.);\n" +
+            "    vec3 cloudLit = vec3(1.,.99,.97)*(0.05 + 1.0*pow(lamb,.6));\n" +
+            "    vec3 cloudNight = vec3(.018,.024,.05);\n" +
+            "    vec3 surface = mix(nightBase, lit, dayAmt);\n" +
+            "    vec3 cloudCol = mix(cloudNight, cloudLit, dayAmt) + vec3(1.,.55,.3)*exp(-pow(l/.06,2.))*.12;\n" +
+            "    lights *= 1. - cl*.8;\n" +
+            "    col = mix(surface, cloudCol, cl) + lights*(1.-dayAmt) + twi*(1.-dayAmt*.6)*(1.-cl*.5);\n" +
+            "    float rim = pow(1.-z,2.5);\n" +
+            "    col += vec3(.35,.6,1.)*rim*smoothstep(-.25,.35,l)*.9;\n" +
+            "    col += vec3(.08,.12,.3)*rim*.25;\n" +
+            "    col *= smoothstep(1.+aa,1.-aa,r);\n" +
+            "  }\n" +
+            "  if (r > 1.-aa) {\n" +
+            "    vec3 w = normalize(d.x*E + d.y*N);\n" +
+            "    float h = exp(-(r-1.)*28.)*smoothstep(-.35,.4,dot(w,S));\n" +
+            "    col += vec3(.3,.55,1.)*h*.55*smoothstep(1.-aa,1.+aa,r);\n" +
+            "  }\n" +
+            "  gl_FragColor = vec4(col,1.);\n" +
+            "}\n";
+
+    private final Context context;
+    private int program;
+    private int width = 1, height = 1;
+    private final FloatBuffer quad;
+
+    public EarthRenderer(Context context) {
+        this.context = context.getApplicationContext();
+        float[] v = {-1, -1, 1, -1, -1, 1, 1, 1};
+        quad = ByteBuffer.allocateDirect(v.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+        quad.put(v).position(0);
+    }
+
+    @Override
+    public void onSurfaceCreated(GL10 unused, EGLConfig config) {
+        program = GLES20.glCreateProgram();
+        GLES20.glAttachShader(program, compile(GLES20.GL_VERTEX_SHADER, VS));
+        GLES20.glAttachShader(program, compile(GLES20.GL_FRAGMENT_SHADER, FS));
+        GLES20.glLinkProgram(program);
+        GLES20.glUseProgram(program);
+
+        int[] maxSize = new int[1];
+        GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, maxSize, 0);
+        int[] ids = new int[TEX.length];
+        GLES20.glGenTextures(TEX.length, ids, 0);
+        for (int i = 0; i < TEX.length; i++) {
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + i);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ids[i]);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_REPEAT);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+            Bitmap bmp = load(TEX[i], maxSize[0]);
+            if (bmp != null) {
+                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0);
+                bmp.recycle();
+            }
+            GLES20.glUniform1i(GLES20.glGetUniformLocation(program, SAMPLERS[i]), i);
+        }
+    }
+
+    private Bitmap load(String name, int maxSize) {
+        try {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            try (InputStream in = context.getAssets().open(name)) { BitmapFactory.decodeStream(in, null, o); }
+            int sample = 1;
+            while (o.outWidth / sample > maxSize) sample *= 2;
+            o = new BitmapFactory.Options();
+            o.inSampleSize = sample;
+            o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            o.inScaled = false;
+            try (InputStream in = context.getAssets().open(name)) { return BitmapFactory.decodeStream(in, null, o); }
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to load " + name, e);
+            return null;
+        }
+    }
+
+    private static int compile(int type, String src) {
+        int s = GLES20.glCreateShader(type);
+        GLES20.glShaderSource(s, src);
+        GLES20.glCompileShader(s);
+        int[] ok = new int[1];
+        GLES20.glGetShaderiv(s, GLES20.GL_COMPILE_STATUS, ok, 0);
+        if (ok[0] == 0) Log.e(TAG, "Shader error: " + GLES20.glGetShaderInfoLog(s));
+        return s;
+    }
+
+    @Override
+    public void onSurfaceChanged(GL10 unused, int w, int h) {
+        width = Math.max(w, 1);
+        height = Math.max(h, 1);
+        GLES20.glViewport(0, 0, width, height);
+    }
+
+    @Override
+    public void onDrawFrame(GL10 unused) {
+        GLES20.glUseProgram(program);
+        double la = Math.toRadians(LAT), lo = Math.toRadians(LON);
+        double[] sun = subsolar(System.currentTimeMillis());
+
+        u2("res", width, height);
+        u1("rad", Math.min(width, height * 0.95f) * GLOBE_SIZE / 2f);
+        u2("ctr", width / 2f, height * (1f - GLOBE_Y));
+        u1("cloudAmt", CLOUDS);
+        u3("E", -Math.sin(lo), Math.cos(lo), 0);
+        u3("N", -Math.sin(la) * Math.cos(lo), -Math.sin(la) * Math.sin(lo), Math.cos(la));
+        u3("F", Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la));
+        u3("S", Math.cos(sun[0]) * Math.cos(sun[1]), Math.cos(sun[0]) * Math.sin(sun[1]), Math.sin(sun[0]));
+
+        int p = GLES20.glGetAttribLocation(program, "p");
+        GLES20.glEnableVertexAttribArray(p);
+        GLES20.glVertexAttribPointer(p, 2, GLES20.GL_FLOAT, false, 0, quad);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+    }
+
+    /** Subsolar point (lat, lon in radians), NOAA approximation. */
+    static double[] subsolar(long millis) {
+        double n = millis / 86400000.0 + 2440587.5 - 2451545.0;
+        double L = (280.460 + 0.9856474 * n) % 360;
+        double g = Math.toRadians((357.528 + 0.9856003 * n) % 360);
+        double lam = Math.toRadians(L + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g));
+        double eps = Math.toRadians(23.439 - 0.0000004 * n);
+        double dec = Math.asin(Math.sin(eps) * Math.sin(lam));
+        double ra = Math.atan2(Math.cos(eps) * Math.sin(lam), Math.cos(lam));
+        double gmst = (18.697374558 + 24.06570982441908 * n) % 24;
+        double sunLon = Math.toDegrees(ra) - gmst * 15;
+        sunLon = ((sunLon % 360) + 540) % 360 - 180;
+        return new double[]{dec, Math.toRadians(sunLon)};
+    }
+
+    private void u1(String n, float a) { GLES20.glUniform1f(GLES20.glGetUniformLocation(program, n), a); }
+    private void u2(String n, float a, float b) { GLES20.glUniform2f(GLES20.glGetUniformLocation(program, n), a, b); }
+    private void u3(String n, double a, double b, double c) {
+        GLES20.glUniform3f(GLES20.glGetUniformLocation(program, n), (float) a, (float) b, (float) c);
+    }
+}
