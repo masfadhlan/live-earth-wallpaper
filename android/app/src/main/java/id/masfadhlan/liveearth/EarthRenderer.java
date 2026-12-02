@@ -21,9 +21,18 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
 
     // ===== Settings =====
     // Home screen: whole globe. Lock screen: close-up (like iPhone Astronomy).
-    static final float HOME_SIZE = 0.86f, HOME_Y = 0.50f;   // size = fraction of width, Y: 0 top, 1 bottom
-    static final float LOCK_SIZE = 2.00f, LOCK_Y = 0.74f;
-    static final float WAKE_SIZE = 1.70f, WAKE_Y = 0.70f;   // starting point of the wake-up zoom-in
+    // Poses. Each is {size, x, y}: size = globe diameter as a fraction of the shorter screen side,
+    // x/y = centre (0 = left/top, 1 = right/bottom). Portrait (phones, tablets held upright) and
+    // landscape (tablets) have their own layouts; the lock-screen close-up leaves room for the clock.
+    static final int HOME = 0, LOCK = 1, WAKE = 2;   // WAKE = start of the wake-up zoom-in
+    private static final float[][] PORTRAIT = {
+            {0.86f, 0.50f, 0.50f},
+            {2.00f, 0.50f, 0.74f},
+            {1.70f, 0.50f, 0.70f}};
+    private static final float[][] LANDSCAPE = {
+            {0.86f, 0.50f, 0.50f},
+            {1.30f, 0.64f, 0.70f},    // shifted right and down: clock area (top-left) stays clear
+            {1.12f, 0.63f, 0.67f}};
     static final float CLOUDS = 0.9f;      // 0 = none, 1 = full
     // ====================
 
@@ -108,38 +117,45 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
     private final FloatBuffer quad;
 
     // Zoom animation state (set from the main thread, read on the GL thread)
-    private volatile float fromSize = HOME_SIZE, fromY = HOME_Y, toSize = HOME_SIZE, toY = HOME_Y;
+    private volatile int fromPose = HOME, toPose = HOME;
+    private volatile float[] fromVals = null;   // set when an animation starts mid-way from the current view
     private volatile long animStart = 0, animDur = 1;
     private volatile boolean startOnNextFrame = false;  // start the clock when a frame is actually drawn
 
+    private float[] resolve(int pose) {
+        return (width > height ? LANDSCAPE : PORTRAIT)[pose];
+    }
+
     /** Show a pose immediately, no animation. */
-    public synchronized void setPose(float size, float y) {
-        fromSize = toSize = size; fromY = toY = y;
+    public synchronized void setPose(int pose) {
+        fromPose = toPose = pose; fromVals = null;
         startOnNextFrame = false; animDur = 1;
     }
 
-    /** Animate to a view. durationMs = 0 jumps immediately. */
-    public synchronized void animateTo(float size, float y, long durationMs) {
-        float[] cur = current(System.currentTimeMillis());
-        fromSize = cur[0]; fromY = cur[1];
-        toSize = size; toY = y;
+    /** Animate from wherever the view is now to a pose. */
+    public synchronized void animateTo(int pose, long durationMs) {
+        fromVals = current(System.currentTimeMillis());
+        toPose = pose;
         animStart = System.currentTimeMillis();
         animDur = Math.max(durationMs, 1);
         startOnNextFrame = true;
     }
 
-    /** Jump to start, then animate to target. */
-    public synchronized void animateFromTo(float s0, float y0, float s1, float y1, long durationMs) {
-        fromSize = s0; fromY = y0; toSize = s1; toY = y1;
+    /** Jump to one pose, then animate to another. */
+    public synchronized void animateFromTo(int from, int to, long durationMs) {
+        fromPose = from; fromVals = null; toPose = to;
         animStart = System.currentTimeMillis();
         animDur = Math.max(durationMs, 1);
         startOnNextFrame = true;
     }
 
+    /** {size, x, y} of the view right now; poses are resolved for the current orientation. */
     private float[] current(long now) {
         float t = Math.min(1f, Math.max(0f, (now - animStart) / (float) animDur));
         float e = t < .5f ? 4 * t * t * t : 1 - (float) Math.pow(-2 * t + 2, 3) / 2; // ease in-out cubic
-        return new float[]{fromSize + (toSize - fromSize) * e, fromY + (toY - fromY) * e};
+        float[] a = fromVals != null ? fromVals : resolve(fromPose), b = resolve(toPose);
+        if (t >= 1f) return b.clone();
+        return new float[]{a[0] + (b[0] - a[0]) * e, a[1] + (b[1] - a[1]) * e, a[2] + (b[2] - a[2]) * e};
     }
 
     public EarthRenderer(Context context) {
@@ -279,7 +295,7 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
         if (startOnNextFrame) { animStart = now; startOnNextFrame = false; }
         float[] v = current(now);
         u1("rad", Math.min(width, height * 0.95f) * v[0] / 2f);
-        u2("ctr", width / 2f, height * (1f - v[1]));
+        u2("ctr", width * v[1], height * (1f - v[2]));
         u1("cloudAmt", CLOUDS);
         u1("cloudLive", cloudsAreLive ? 1f : 0f);
         u3("E", -Math.sin(lo), Math.cos(lo), 0);

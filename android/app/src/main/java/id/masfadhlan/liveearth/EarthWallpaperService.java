@@ -87,17 +87,17 @@ public class EarthWallpaperService extends WallpaperService {
                         // so the lock screen shows it instantly when the screen turns back on.
                         handler.removeCallbacks(stopAnim);
                         glView.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
-                        renderer.setPose(WAKE_SIZE, WAKE_Y);
+                        renderer.setPose(WAKE);
                         pendingWake = true;
                         glView.requestRender();
                         break;
                     case Intent.ACTION_SCREEN_ON:
                         if (isLocked()) startWakeZoom();
-                        else { pendingWake = false; renderer.setPose(HOME_SIZE, HOME_Y); requestRender(); }
+                        else { pendingWake = false; renderer.setPose(HOME); requestRender(); }
                         break;
                     case Intent.ACTION_USER_PRESENT:
                         pendingWake = false;
-                        renderer.animateTo(HOME_SIZE, HOME_Y, UNLOCK_MS);
+                        renderer.animateTo(HOME, UNLOCK_MS);
                         runAnimation(UNLOCK_MS);
                         // after the unlock zoom, so downloads/processing never stutter the animation
                         handler.removeCallbacks(maybeUpdate);
@@ -127,7 +127,7 @@ public class EarthWallpaperService extends WallpaperService {
         private void startWakeZoom() {
             if (!pendingWake) return;
             pendingWake = false;
-            renderer.animateFromTo(WAKE_SIZE, WAKE_Y, LOCK_SIZE, LOCK_Y, WAKE_MS);
+            renderer.animateFromTo(WAKE, LOCK, WAKE_MS);
             runAnimation(WAKE_MS);
         }
 
@@ -144,7 +144,7 @@ public class EarthWallpaperService extends WallpaperService {
             renderer = new EarthRenderer(EarthWallpaperService.this);
             seenCloudFetched = Store.cloudFetched(EarthWallpaperService.this);
             seenCloudsUsable = Store.liveCloudsUsable(EarthWallpaperService.this);
-            if (!isPreview() && isLocked()) renderer.setPose(LOCK_SIZE, LOCK_Y);
+            if (!isPreview() && isLocked()) renderer.setPose(LOCK);
 
             glView = new WallpaperGLSurfaceView(EarthWallpaperService.this);
             glView.setEGLContextClientVersion(2);
