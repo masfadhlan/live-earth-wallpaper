@@ -29,6 +29,6 @@ Edit bagian `PENGATURAN` di `index.html`: lokasi default, ukuran/posisi bumi, da
 ## Sumber data
 
 - Bumi siang: NASA Blue Marble (via [three-globe](https://github.com/vasturiano/three-globe))
-- Lampu kota: NASA Earth at Night / Black Marble (via three-globe)
+- Lampu kota: NASA Black Marble 2016 (grayscale, 3 km), file asli di `source/`
 - Awan: [Solar System Scope](https://www.solarsystemscope.com/textures/) (CC BY 4.0, berbasis data NASA)
 - Posisi matahari: rumus pendekatan NOAA
