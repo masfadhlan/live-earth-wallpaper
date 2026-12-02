@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Live Earth HD</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden}
+  canvas{display:block;width:100vw;height:100vh}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+/* ===== PENGATURAN =================================================
+   Lokasi default = Surabaya. Ganti jika pindah kota.
+   Bisa juga lewat URL: index.html?lat=-7.25&lon=112.75
+   ================================================================ */
+var DEFAULT_LAT = -7.2575;
+var DEFAULT_LON = 112.7521;
+var USE_GPS     = true;   // coba lokasi HP dulu (kalau gagal pakai default)
+var GLOBE_SIZE  = 0.86;   // ukuran bumi (proporsi lebar layar)
+var GLOBE_Y     = 0.50;   // posisi vertikal (0 = atas, 1 = bawah)
+var CLOUDS      = 0.9;    // ketebalan awan (0 = tanpa awan, 1 = penuh)
+/* ================================================================ */
+
+/* Textures: NASA Blue Marble (day), NASA Earth at Night / Black Marble (city lights), clouds */
+var DAY_SRC    = "textures/day.jpg";
+var LIGHTS_SRC = "textures/lights.jpg";
+var GLOW_SRC   = "textures/glow.jpg";
+var CLOUD_SRC  = "textures/clouds.jpg";
+
+var q = new URLSearchParams(location.search);
+var lat = parseFloat(q.get('lat')), lon = parseFloat(q.get('lon'));
+var fixedLoc = isFinite(lat) && isFinite(lon);
+if (!fixedLoc) {
+  try { var s = JSON.parse(localStorage.getItem('earthLoc')); if (s) { lat = s.lat; lon = s.lon; } } catch(e){}
+  if (!isFinite(lat) || !isFinite(lon)) { lat = DEFAULT_LAT; lon = DEFAULT_LON; }
+}
+var timeOverride = q.get('t') ? new Date(q.get('t')) : null; // testing only
+
+/* Sun position (NOAA approximation): subsolar latitude/longitude */
+function subsolar(date) {
+  var n = date.getTime() / 86400000 + 2440587.5 - 2451545.0;
+  var L = (280.460 + 0.9856474 * n) % 360;
+  var g = ((357.528 + 0.9856003 * n) % 360) * Math.PI / 180;
+  var lam = (L + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * Math.PI / 180;
+  var eps = (23.439 - 0.0000004 * n) * Math.PI / 180;
+  var dec = Math.asin(Math.sin(eps) * Math.sin(lam));
+  var ra = Math.atan2(Math.cos(eps) * Math.sin(lam), Math.cos(lam));
+  var gmst = (18.697374558 + 24.06570982441908 * n) % 24;
+  var sunLon = ra * 180 / Math.PI - gmst * 15;
+  sunLon = ((sunLon % 360) + 540) % 360 - 180;
+  return { lat: dec, lon: sunLon * Math.PI / 180 };
+}
+
+var cv = document.getElementById('c');
+var gl = cv.getContext('webgl', { antialias: true, preserveDrawingBuffer: true });
+
+var VS = "attribute vec2 p;varying vec2 uv;void main(){uv=p;gl_Position=vec4(p,0.,1.);}";
+var FS = `
+precision highp float;
+varying vec2 uv;
+uniform sampler2D dayT, lightsT, glowT, cloudT;
+uniform float cloudAmt;
+uniform vec2 res; uniform float rad; uniform vec2 ctr;
+uniform vec3 E, N, F, S;
+const float PI = 3.14159265;
+vec2 toUV(vec3 w){
+  float la = asin(clamp(w.z,-1.,1.)), lo = atan(w.y,w.x);
+  return vec2((lo+PI)/(2.*PI), (PI*.5-la)/PI);
+}
+void main(){
+  vec2 px = (uv*.5+.5)*res;
+  vec2 d = (px-ctr)/rad;
+  float r = length(d);
+  vec3 col = vec3(0.);
+  float aa = 1.5/rad;
+  if (r < 1.+aa) {
+    float rr = min(r,1.);
+    float z = sqrt(max(0.,1.-rr*rr));
+    vec3 w = normalize(d.x*E + d.y*N + z*F);
+    vec2 t = toUV(w);
+    vec3 day = texture2D(dayT,t).rgb;
+    float city = texture2D(lightsT,t).r;
+    float glow = texture2D(glowT,t).r;
+    float cl = texture2D(cloudT,t).r;
+    cl = smoothstep(.12,.85,cl)*cloudAmt*smoothstep(.97,.82,abs(w.z));  // hide polar seams
+    float l = dot(w,S);                       // sine of sun elevation
+    float dayAmt = smoothstep(-.06,.14,l);
+    vec3 lit = day*(0.06 + 1.05*pow(max(l,0.),.75));
+    vec3 twi = vec3(1.,.5,.2)*exp(-pow((l+.01)/.045,2.))*.10;
+    vec3 nightBase = day*vec3(.03,.045,.12) + vec3(.003,.005,.018);
+
+    // City lights switch on gradually after sunset (sun 0 to ~-12 deg below horizon);
+    // each small area gets its own random threshold so cities light up one by one.
+    float rnd = fract(sin(dot(floor(t*vec2(683.,341.)),vec2(12.9898,78.233)))*43758.55);
+    float dark = smoothstep(.02,-.21,l);
+    float on = smoothstep(rnd*.7, rnd*.7+.3, dark);
+    vec3 lights = vec3(1.,.80,.48)*pow(city,1.15)*2.6*on
+                + vec3(1.,.60,.26)*glow*glow*.75*dark;
+    lights *= .45 + .55*smoothstep(0.,.35,z);  // dimmer toward the limb
+
+    float lamb = max(l,0.);
+    vec3 cloudLit = vec3(1.,.99,.97)*(0.05 + 1.0*pow(lamb,.6));
+    vec3 cloudNight = vec3(.018,.024,.05);
+    vec3 surface = mix(nightBase, lit, dayAmt);
+    vec3 cloudCol = mix(cloudNight, cloudLit, dayAmt) + vec3(1.,.55,.3)*exp(-pow(l/.06,2.))*.12;
+    lights *= 1. - cl*.8;                     // clouds veil the city lights
+    col = mix(surface, cloudCol, cl) + lights*(1.-dayAmt) + twi*(1.-dayAmt*.6)*(1.-cl*.5);
+    float rim = pow(1.-z,2.5);
+    col += vec3(.35,.6,1.)*rim*smoothstep(-.25,.35,l)*.9;
+    col += vec3(.08,.12,.3)*rim*.25;
+    col *= smoothstep(1.+aa,1.-aa,r);
+  }
+  if (r > 1.-aa) {
+    vec3 w = normalize(d.x*E + d.y*N);
+    float h = exp(-(r-1.)*28.)*smoothstep(-.35,.4,dot(w,S));
+    col += vec3(.3,.55,1.)*h*.55*smoothstep(1.-aa,1.+aa,r);
+  }
+  gl_FragColor = vec4(col,1.);
+}`;
+
+function sh(t, s){var o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);
+  if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(o);return o;}
+var pr=gl.createProgram();
+gl.attachShader(pr,sh(gl.VERTEX_SHADER,VS));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,FS));
+gl.linkProgram(pr);gl.useProgram(pr);
+var buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+var pl=gl.getAttribLocation(pr,'p');gl.enableVertexAttribArray(pl);gl.vertexAttribPointer(pl,2,gl.FLOAT,false,0,0);
+function U(n){return gl.getUniformLocation(pr,n);}
+
+var loaded=0;
+function tex(src,unit,name){
+  var t=gl.createTexture(),img=new Image();
+  img.onload=function(){gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,t);
+    var src=img, max=gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    if(img.width>max){var c=document.createElement('canvas');c.width=max;c.height=max/2;
+      c.getContext('2d').drawImage(img,0,0,max,max/2);src=c;}
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,src);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    gl.uniform1i(U(name),unit);loaded++;draw();};
+  img.src=src;
+}
+tex(DAY_SRC,0,'dayT');tex(LIGHTS_SRC,1,'lightsT');tex(GLOW_SRC,2,'glowT');tex(CLOUD_SRC,3,'cloudT');
+
+function P(la,lo){return[Math.cos(la)*Math.cos(lo),Math.cos(la)*Math.sin(lo),Math.sin(la)];}
+
+function draw(){
+  if(loaded<4)return;
+  var dpr=Math.min(window.devicePixelRatio||1,3);
+  var W=Math.round(cv.clientWidth*dpr),H=Math.round(cv.clientHeight*dpr);
+  if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H;}
+  gl.viewport(0,0,W,H);
+  var la=lat*Math.PI/180,lo=lon*Math.PI/180;
+  var s=subsolar(timeOverride||new Date());
+  gl.uniform2f(U('res'),W,H);
+  gl.uniform1f(U('cloudAmt'),CLOUDS);
+  gl.uniform1f(U('rad'),Math.min(W,H*0.95)*GLOBE_SIZE/2);
+  gl.uniform2f(U('ctr'),W/2,H*(1-GLOBE_Y));
+  gl.uniform3fv(U('E'),[-Math.sin(lo),Math.cos(lo),0]);
+  gl.uniform3fv(U('N'),[-Math.sin(la)*Math.cos(lo),-Math.sin(la)*Math.sin(lo),Math.cos(la)]);
+  gl.uniform3fv(U('F'),P(la,lo));
+  gl.uniform3fv(U('S'),P(s.lat,s.lon));
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+}
+
+/* Static scene: redraw every 30 s (the sun moves ~0.125 deg) to save battery. */
+setInterval(draw,30000);
+window.addEventListener('resize',draw);
+document.addEventListener('visibilitychange',draw);
+
+if(!fixedLoc&&USE_GPS&&navigator.geolocation){
+  navigator.geolocation.getCurrentPosition(function(p){
+    lat=p.coords.latitude;lon=p.coords.longitude;
+    try{localStorage.setItem('earthLoc',JSON.stringify({lat:lat,lon:lon}));}catch(e){}
+    draw();
+  },function(){}, {timeout:15000,maximumAge:6*3600000});
+}
+</script>
+</body>
+</html>
