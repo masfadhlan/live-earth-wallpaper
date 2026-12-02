@@ -103,6 +103,13 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
     // Zoom animation state (set from the main thread, read on the GL thread)
     private volatile float fromSize = HOME_SIZE, fromY = HOME_Y, toSize = HOME_SIZE, toY = HOME_Y;
     private volatile long animStart = 0, animDur = 1;
+    private volatile boolean startOnNextFrame = false;  // start the clock when a frame is actually drawn
+
+    /** Show a pose immediately, no animation. */
+    public synchronized void setPose(float size, float y) {
+        fromSize = toSize = size; fromY = toY = y;
+        startOnNextFrame = false; animDur = 1;
+    }
 
     /** Animate to a view. durationMs = 0 jumps immediately. */
     public synchronized void animateTo(float size, float y, long durationMs) {
@@ -111,6 +118,7 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
         toSize = size; toY = y;
         animStart = System.currentTimeMillis();
         animDur = Math.max(durationMs, 1);
+        startOnNextFrame = true;
     }
 
     /** Jump to start, then animate to target. */
@@ -118,6 +126,7 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
         fromSize = s0; fromY = y0; toSize = s1; toY = y1;
         animStart = System.currentTimeMillis();
         animDur = Math.max(durationMs, 1);
+        startOnNextFrame = true;
     }
 
     private float[] current(long now) {
@@ -154,11 +163,28 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
             Bitmap bmp = load(TEX[i], maxSize[0]);
             if (bmp != null) {
-                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0);
+                if (i == 0) {
+                    GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0);
+                } else {
+                    uploadLuminance(bmp);
+                }
                 bmp.recycle();
             }
             GLES20.glUniform1i(GLES20.glGetUniformLocation(program, SAMPLERS[i]), i);
         }
+    }
+
+    /** Upload only the red channel of a grayscale bitmap (1 byte per pixel instead of 4). */
+    private static void uploadLuminance(Bitmap bmp) {
+        int w = bmp.getWidth(), h = bmp.getHeight();
+        ByteBuffer rgba = ByteBuffer.allocateDirect(w * h * 4);
+        bmp.copyPixelsToBuffer(rgba);
+        rgba.position(0);
+        ByteBuffer lum = ByteBuffer.allocateDirect(w * h);
+        for (int k = 0, n = w * h; k < n; k++) lum.put(k, rgba.get(k * 4));
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1);
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, w, h, 0,
+                GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, lum);
     }
 
     private Bitmap load(String name, int maxSize) {
@@ -203,7 +229,9 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
         double[] sun = subsolar(System.currentTimeMillis());
 
         u2("res", width, height);
-        float[] v = current(System.currentTimeMillis());
+        long now = System.currentTimeMillis();
+        if (startOnNextFrame) { animStart = now; startOnNextFrame = false; }
+        float[] v = current(now);
         u1("rad", Math.min(width, height * 0.95f) * v[0] / 2f);
         u2("ctr", width / 2f, height * (1f - v[1]));
         u1("cloudAmt", CLOUDS);

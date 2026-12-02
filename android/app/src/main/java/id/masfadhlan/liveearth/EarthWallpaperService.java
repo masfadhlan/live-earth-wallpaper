@@ -33,6 +33,7 @@ public class EarthWallpaperService extends WallpaperService {
         private WallpaperGLSurfaceView glView;
         private EarthRenderer renderer;
         private boolean visible;
+        private boolean pendingWake;   // screen went off; play the zoom-in on the next wake
         private final Handler handler = new Handler(Looper.getMainLooper());
 
         private final Runnable tick = new Runnable() {
@@ -51,19 +52,20 @@ public class EarthWallpaperService extends WallpaperService {
                 if (a == null || renderer == null) return;
                 switch (a) {
                     case Intent.ACTION_SCREEN_OFF:
-                        // Get ready for the next wake-up: close-up, no animation
-                        renderer.animateFromTo(LOCK_SIZE, LOCK_Y, LOCK_SIZE, LOCK_Y, 0);
+                        // Pre-draw the first frame of the wake-up zoom now, while the GPU is idle,
+                        // so the lock screen shows it instantly when the screen turns back on.
+                        handler.removeCallbacks(stopAnim);
+                        glView.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
+                        renderer.setPose(WAKE_SIZE, WAKE_Y);
+                        pendingWake = true;
+                        glView.requestRender();
                         break;
                     case Intent.ACTION_SCREEN_ON:
-                        if (isLocked()) {
-                            renderer.animateFromTo(WAKE_SIZE, WAKE_Y, LOCK_SIZE, LOCK_Y, WAKE_MS);
-                            runAnimation(WAKE_MS);
-                        } else {
-                            renderer.animateFromTo(HOME_SIZE, HOME_Y, HOME_SIZE, HOME_Y, 0);
-                            requestRender();
-                        }
+                        if (isLocked()) startWakeZoom();
+                        else { pendingWake = false; renderer.setPose(HOME_SIZE, HOME_Y); requestRender(); }
                         break;
                     case Intent.ACTION_USER_PRESENT:
+                        pendingWake = false;
                         renderer.animateTo(HOME_SIZE, HOME_Y, UNLOCK_MS);
                         runAnimation(UNLOCK_MS);
                         break;
@@ -87,18 +89,26 @@ public class EarthWallpaperService extends WallpaperService {
             if (glView != null && visible) glView.requestRender();
         }
 
+        /** Zoom in on the lock screen; triggered by whichever comes first: SCREEN_ON or becoming visible. */
+        private void startWakeZoom() {
+            if (!pendingWake) return;
+            pendingWake = false;
+            renderer.animateFromTo(WAKE_SIZE, WAKE_Y, LOCK_SIZE, LOCK_Y, WAKE_MS);
+            runAnimation(WAKE_MS);
+        }
+
         private void runAnimation(long ms) {
             if (glView == null) return;
             handler.removeCallbacks(stopAnim);
             glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
-            handler.postDelayed(stopAnim, ms + 150);
+            handler.postDelayed(stopAnim, ms + 600);  // margin: the clock starts at the first drawn frame
         }
 
         @Override
         public void onCreate(SurfaceHolder surfaceHolder) {
             super.onCreate(surfaceHolder);
             renderer = new EarthRenderer(EarthWallpaperService.this);
-            if (!isPreview() && isLocked()) renderer.animateFromTo(LOCK_SIZE, LOCK_Y, LOCK_SIZE, LOCK_Y, 0);
+            if (!isPreview() && isLocked()) renderer.setPose(LOCK_SIZE, LOCK_Y);
 
             glView = new WallpaperGLSurfaceView(EarthWallpaperService.this);
             glView.setEGLContextClientVersion(2);
@@ -125,12 +135,12 @@ public class EarthWallpaperService extends WallpaperService {
             visible = isVisible;
             if (glView == null) return;
             handler.removeCallbacks(tick);
+            // The GL surface and textures are kept alive while hidden (no onPause), so showing the
+            // wallpaper again is instant. Nothing is drawn while hidden, so this costs no battery.
             if (isVisible) {
-                glView.onResume();
+                if (isLocked()) startWakeZoom();
                 glView.requestRender();
                 handler.postDelayed(tick, REFRESH_MS);
-            } else {
-                glView.onPause();
             }
         }
 
