@@ -44,6 +44,7 @@ public class EarthWallpaperService extends WallpaperService {
         private void syncFromStore() {
             Context c = EarthWallpaperService.this;
             renderer.setLocation(Store.lat(c), Store.lon(c));
+            renderer.setClockCenter(Store.clockCenter(c));
             long f = Store.cloudFetched(c);
             boolean usable = Store.liveCloudsUsable(c);
             if (f != seenCloudFetched || usable != seenCloudsUsable) {

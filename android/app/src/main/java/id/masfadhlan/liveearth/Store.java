@@ -38,6 +38,9 @@ final class Store {
     static String cloudError(Context c) { return prefs(c).getString("cloudError", ""); }
     static boolean cellular(Context c) { return prefs(c).getBoolean("cellular", false); }
     static void setCellular(Context c, boolean on) { prefs(c).edit().putBoolean("cellular", on).apply(); }
+    /** Lock-screen clock position on tablets in landscape: false = top-left, true = top-centre. */
+    static boolean clockCenter(Context c) { return prefs(c).getBoolean("clockCenter", false); }
+    static void setClockCenter(Context c, boolean on) { prefs(c).edit().putBoolean("clockCenter", on).apply(); }
 
     /** Live clouds are used only while reasonably fresh. */
     static boolean liveCloudsUsable(Context c) {

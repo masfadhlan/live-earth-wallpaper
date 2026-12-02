@@ -29,10 +29,16 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
             {0.86f, 0.50f, 0.50f},
             {2.00f, 0.50f, 0.74f},
             {1.70f, 0.50f, 0.70f}};
-    private static final float[][] LANDSCAPE = {
+    private static final float[][] LANDSCAPE = {           // clock at top-left
             {0.86f, 0.50f, 0.50f},
             {1.30f, 0.64f, 0.70f},    // shifted right and down: clock area (top-left) stays clear
             {1.12f, 0.63f, 0.67f}};
+    private static final float[][] LANDSCAPE_CENTER = {    // clock at top-centre
+            {0.86f, 0.50f, 0.50f},
+            {1.30f, 0.50f, 0.86f},    // centred and low: top-centre stays clear
+            {1.12f, 0.50f, 0.83f}};
+    private volatile boolean clockCenter = false;
+    public void setClockCenter(boolean c) { clockCenter = c; }
     static final float CLOUDS = 0.9f;      // 0 = none, 1 = full
     // ====================
 
@@ -123,7 +129,7 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
     private volatile boolean startOnNextFrame = false;  // start the clock when a frame is actually drawn
 
     private float[] resolve(int pose) {
-        return (width > height ? LANDSCAPE : PORTRAIT)[pose];
+        return (width > height ? (clockCenter ? LANDSCAPE_CENTER : LANDSCAPE) : PORTRAIT)[pose];
     }
 
     /** Show a pose immediately, no animation. */
@@ -162,6 +168,7 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
         this.context = context.getApplicationContext();
         lat = Store.lat(this.context);
         lon = Store.lon(this.context);
+        clockCenter = Store.clockCenter(this.context);
         float[] v = {-1, -1, 1, -1, -1, 1, 1, 1};
         quad = ByteBuffer.allocateDirect(v.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
         quad.put(v).position(0);

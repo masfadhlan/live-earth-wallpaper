@@ -77,6 +77,14 @@ public class SetWallpaperActivity extends Activity {
         cell.setOnCheckedChangeListener((b, on) -> Store.setCellular(this, on));
         root.addView(cell);
 
+        Switch clock = new Switch(this);
+        clock.setText("Jam lock screen di tengah (tablet posisi lanskap). Matikan jika jam di kiri atas.");
+        clock.setTextColor(Color.WHITE);
+        clock.setChecked(Store.clockCenter(this));
+        clock.setPadding(0, dp(12), 0, dp(12));
+        clock.setOnCheckedChangeListener((b, on) -> Store.setClockCenter(this, on));
+        root.addView(clock);
+
         root.addView(button("Pasang wallpaper", v -> openPicker()));
 
         TextView credit = text("Awan: NOAA/NESDIS GMGSI via nowCOAST (inframerah, tiap jam). "
