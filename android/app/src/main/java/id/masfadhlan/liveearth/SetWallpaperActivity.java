@@ -141,11 +141,11 @@ public class SetWallpaperActivity extends Activity {
         if (!Store.liveCloudsUsable(this)) { cloudPreview.setImageDrawable(null); return; }
         try {
             int w = Store.CLOUD_W, h = Store.CLOUD_H, sw = 512, sh = 256, step = w / sw;
-            byte[] data = new byte[w * h];
+            byte[] data = new byte[2 * w * h];
             try (DataInputStream in = new DataInputStream(new FileInputStream(Store.cloudFile(this)))) { in.readFully(data); }
             int[] px = new int[sw * sh];
             for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) {
-                int v = data[(y * step) * w + x * step] & 255;
+                int v = data[2 * ((y * step) * w + x * step)] & 255;
                 int base = 0xFF0A1A3A;   // dark blue "ocean" so white clouds stand out
                 int r = ((base >> 16) & 255) + (255 - ((base >> 16) & 255)) * v / 255;
                 int g = ((base >> 8) & 255) + (255 - ((base >> 8) & 255)) * v / 255;

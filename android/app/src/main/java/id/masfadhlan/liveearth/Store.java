@@ -30,8 +30,8 @@ final class Store {
     }
     static void markLocTried(Context c) { prefs(c).edit().putLong("locTried", System.currentTimeMillis()).apply(); }
 
-    /** Processed live cloud map, CLOUD_W x CLOUD_H bytes. */
-    static File cloudFile(Context c) { return new File(c.getFilesDir(), "clouds_live.bin"); }
+    /** Processed live cloud map: CLOUD_W x CLOUD_H pixels, 2 bytes each (opacity, top height). */
+    static File cloudFile(Context c) { return new File(c.getFilesDir(), "clouds_live2.bin"); }
     static long cloudFetched(Context c) { return prefs(c).getLong("cloudFetched", 0); }
     static String cloudFrame(Context c) { return prefs(c).getString("cloudFrame", ""); }
     static long cloudTried(Context c) { return prefs(c).getLong("cloudTried", 0); }
@@ -44,7 +44,7 @@ final class Store {
 
     /** Live clouds are used only while reasonably fresh. */
     static boolean liveCloudsUsable(Context c) {
-        return cloudFile(c).length() == (long) CLOUD_W * CLOUD_H
+        return cloudFile(c).length() == 2L * CLOUD_W * CLOUD_H
                 && System.currentTimeMillis() - cloudFetched(c) < 12L * 3600_000;
     }
 }

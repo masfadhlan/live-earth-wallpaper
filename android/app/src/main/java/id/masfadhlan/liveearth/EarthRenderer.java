@@ -50,79 +50,19 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
     private static final String VS =
             "attribute vec2 p;varying vec2 uv;void main(){uv=p;gl_Position=vec4(p,0.,1.);}";
 
-    private static final String FS =
-            "precision highp float;\n" +
-            "varying vec2 uv;\n" +
-            "uniform sampler2D dayT, lightsT, glowT, cloudT, heightT, landT;\n" +
-            "uniform float bump, cloudAmt, cloudLive;\n" +
-            "uniform vec2 res; uniform float rad; uniform vec2 ctr;\n" +
-            "uniform vec3 E, N, F, S;\n" +
-            "const float PI = 3.14159265;\n" +
-            "vec2 toUV(vec3 w){\n" +
-            "  float la = asin(clamp(w.z,-1.,1.)), lo = atan(w.y,w.x);\n" +
-            "  return vec2((lo+PI)/(2.*PI), (PI*.5-la)/PI);\n" +
-            "}\n" +
-            "void main(){\n" +
-            "  vec2 px = (uv*.5+.5)*res;\n" +
-            "  vec2 d = (px-ctr)/rad;\n" +
-            "  float r = length(d);\n" +
-            "  vec3 col = vec3(0.);\n" +
-            "  float aa = 1.5/rad;\n" +
-            "  if (r < 1.+aa) {\n" +
-            "    float rr = min(r,1.);\n" +
-            "    float z = sqrt(max(0.,1.-rr*rr));\n" +
-            "    vec3 w = normalize(d.x*E + d.y*N + z*F);\n" +
-            "    vec2 t = toUV(w);\n" +
-            "    vec3 day = texture2D(dayT,t).rgb;\n" +
-            "    float city = texture2D(lightsT,t).r;\n" +
-            "    float glow = texture2D(glowT,t).r;\n" +
-            "    float cl = texture2D(cloudT,t).r;\n" +
-            "    cl = (cloudLive > .5 ? cl : smoothstep(.12,.85,cl))*cloudAmt*smoothstep(.97,.82,abs(w.z));\n" +
-            "    float l = dot(w,S);\n" +
-            "    // terrain relief: tilt the surface normal by the elevation gradient (stronger at low sun)\n" +
-            "    vec3 eE = normalize(vec3(-w.y, w.x, 0.) + vec3(1e-5,0.,0.));\n" +
-            "    vec3 eN = cross(w, eE);\n" +
-            "    vec2 du = vec2(1.5/4096., 0.), dv = vec2(0., 1.5/2048.);\n" +
-            "    float hE = texture2D(heightT,t+du).r, hW = texture2D(heightT,t-du).r;\n" +
-            "    float hN = texture2D(heightT,t-dv).r, hS = texture2D(heightT,t+dv).r;\n" +
-            "    float cosLat = max(sqrt(1.-w.z*w.z), .08);\n" +
-            "    vec3 nrm = normalize(w - bump*((hE-hW)/cosLat*eE + (hN-hS)*eN));\n" +
-            "    float ln = dot(nrm,S);\n" +
-            "    // sun glint on open water\n" +
-            "    float land = texture2D(landT,t).r;\n" +
-            "    vec3 Hv = normalize(S + F);\n" +
-            "    float sp = max(dot(w,Hv),0.);\n" +
-            "    vec3 glint = vec3(1.,.92,.78)*(pow(sp,120.)*1.2 + pow(sp,14.)*.07)*(1.-land)*smoothstep(0.,.12,l);\n" +
-            "    float dayAmt = smoothstep(-.06,.14,l);\n" +
-            "    vec3 lit = day*(0.06 + 1.05*pow(max(ln,0.),.75)) + glint;\n" +
-            "    vec3 twi = vec3(1.,.5,.2)*exp(-pow((l+.01)/.045,2.))*.10;\n" +
-            "    vec3 nightBase = day*vec3(.03,.045,.12) + vec3(.003,.005,.018);\n" +
-            "    float rnd = fract(sin(dot(floor(t*vec2(683.,341.)),vec2(12.9898,78.233)))*43758.55);\n" +
-            "    float dark = smoothstep(.02,-.21,l);\n" +
-            "    float on = smoothstep(rnd*.7, rnd*.7+.3, dark);\n" +
-            "    vec3 lights = vec3(1.,.80,.48)*pow(city,1.15)*2.6*on\n" +
-            "                + vec3(1.,.60,.26)*glow*glow*.75*dark;\n" +
-            "    lights *= .45 + .55*smoothstep(0.,.35,z);\n" +
-            "    float lamb = max(l,0.);\n" +
-            "    vec3 cloudLit = vec3(1.,.99,.97)*(0.05 + 1.0*pow(lamb,.6));\n" +
-            "    vec3 cloudNight = vec3(.075,.09,.135);   // faint, moonlit grey-blue like night photos from orbit\n" +
-            "    vec3 surface = mix(nightBase, lit, dayAmt);\n" +
-            "    vec3 cloudCol = mix(cloudNight, cloudLit, dayAmt) + vec3(1.,.55,.3)*exp(-pow(l/.06,2.))*.12;\n" +
-            "    lights *= 1. - cl*.8;\n" +
-            "    lights += vec3(1.,.55,.25)*glow*cl*.35*dark;   // city light glowing through cloud\n" +
-            "    col = mix(surface, cloudCol, cl) + lights*(1.-dayAmt) + twi*(1.-dayAmt*.6)*(1.-cl*.5);\n" +
-            "    float rim = pow(1.-z,2.5);\n" +
-            "    col += vec3(.35,.6,1.)*rim*smoothstep(-.25,.35,l)*.9;\n" +
-            "    col += vec3(.08,.12,.3)*rim*.25;\n" +
-            "    col *= smoothstep(1.+aa,1.-aa,r);\n" +
-            "  }\n" +
-            "  if (r > 1.-aa) {\n" +
-            "    vec3 w = normalize(d.x*E + d.y*N);\n" +
-            "    float h = exp(-(r-1.)*28.)*smoothstep(-.35,.4,dot(w,S));\n" +
-            "    col += vec3(.3,.55,1.)*h*.55*smoothstep(1.-aa,1.+aa,r);\n" +
-            "  }\n" +
-            "  gl_FragColor = vec4(col,1.);\n" +
-            "}\n";
+    // Fragment shader lives in assets/earth.frag (shared with the web version)
+    private String loadShader() {
+        try (InputStream in = context.getAssets().open("earth.frag")) {
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            return bo.toString("UTF-8");
+        } catch (Exception e) {
+            Log.e(TAG, "shader missing", e);
+            return "precision mediump float;void main(){gl_FragColor=vec4(0.);}";
+        }
+    }
 
     private final Context context;
     private volatile double lat, lon;
@@ -193,7 +133,7 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
     public void onSurfaceCreated(GL10 unused, EGLConfig config) {
         program = GLES20.glCreateProgram();
         GLES20.glAttachShader(program, compile(GLES20.GL_VERTEX_SHADER, VS));
-        GLES20.glAttachShader(program, compile(GLES20.GL_FRAGMENT_SHADER, FS));
+        GLES20.glAttachShader(program, compile(GLES20.GL_FRAGMENT_SHADER, loadShader()));
         GLES20.glLinkProgram(program);
         GLES20.glUseProgram(program);
 
@@ -232,14 +172,15 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
         cloudsAreLive = false;
         if (Store.liveCloudsUsable(context)) {
             try {
-                byte[] data = new byte[Store.CLOUD_W * Store.CLOUD_H];
+                byte[] data = new byte[2 * Store.CLOUD_W * Store.CLOUD_H];
                 try (java.io.DataInputStream in = new java.io.DataInputStream(
                         new java.io.FileInputStream(Store.cloudFile(context)))) { in.readFully(data); }
                 ByteBuffer buf = ByteBuffer.allocateDirect(data.length);
                 buf.put(data).position(0);
                 GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1);
-                GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, Store.CLOUD_W, Store.CLOUD_H, 0,
-                        GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, buf);
+                // .r = opacity, .a = cloud-top height
+                GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE_ALPHA, Store.CLOUD_W, Store.CLOUD_H, 0,
+                        GLES20.GL_LUMINANCE_ALPHA, GLES20.GL_UNSIGNED_BYTE, buf);
                 cloudsAreLive = true;
                 return;
             } catch (Exception e) {

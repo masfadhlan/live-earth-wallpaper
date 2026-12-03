@@ -8,6 +8,7 @@ package id.masfadhlan.liveearth;
  * brightness alone is not cloud. Each pixel is compared with an estimate of the clear-sky
  * background around it (a grey-scale "opening" on a coarse grid); cloud is what stands above it.
  * Where no satellite sees (beyond about 72 degrees latitude) the static cloud map is used.
+ * Output is two bytes per pixel: opacity, then cloud-top height (colder top = higher).
  */
 public final class CloudProcessor {
     private CloudProcessor() {}
@@ -16,12 +17,13 @@ public final class CloudProcessor {
     static final int WINDOW = 5;        // opening radius in coarse cells (~7 degrees at 2048 px wide)
     static final float EX_LO = 10f, EX_HI = 70f;    // brightness above background -> opacity ramp
     static final float COLD_LO = 200f, COLD_HI = 240f; // very cold tops are cloud whatever the background
+    static final float TOP_LO = 110f, TOP_HI = 235f;     // IR brightness -> cloud-top height 0..1
     static final float LIVE_LAT_FULL = 62f, LIVE_LAT_NONE = 70f; // blend to static map toward the poles
 
     /**
      * @param argb     source pixels (ARGB ints), w x h, equirectangular, -180..180, 90..-90
      * @param fallback static cloud opacity (w*h bytes) for where there is no data; may be null
-     * @return cloud opacity, w*h bytes (unsigned)
+     * @return 2*w*h bytes: per pixel opacity then top height (unsigned)
      */
     public static byte[] process(int[] argb, int w, int h, byte[] fallback) {
         int n = w * h;
@@ -36,18 +38,25 @@ public final class CloudProcessor {
         closeSeams(value, seen, w, h);
         float[] bg = background(value, seen, w, h);
 
-        byte[] out = new byte[n];
+        byte[] out = new byte[2 * n];
         for (int y = 0; y < h; y++) {
             float lat = Math.abs(90f - (y + 0.5f) * 180f / h);
             float liveW = 1f - smoothstep(LIVE_LAT_FULL, LIVE_LAT_NONE, lat);
             for (int x = 0; x < w; x++) {
                 int i = y * w + x;
                 float fb = fallback != null ? (fallback[i] & 255) : 0f;
-                if (!seen[i] || liveW <= 0f) { out[i] = (byte) Math.round(fb); continue; }
+                float fbH = smoothstep(.15f * 255f, 255f, fb) * 255f;   // static map: thicker = taller
+                if (!seen[i] || liveW <= 0f) {
+                    out[2 * i] = (byte) Math.round(fb);
+                    out[2 * i + 1] = (byte) Math.round(fbH);
+                    continue;
+                }
                 float ex = value[i] - bg[i];
                 float c = Math.max(smoothstep(EX_LO, EX_HI, ex), smoothstep(COLD_LO, COLD_HI, value[i]));
                 float v = c * 255f * liveW + fb * (1f - liveW);
-                out[i] = (byte) Math.round(Math.min(255f, Math.max(0f, v)));
+                float hgt = smoothstep(TOP_LO, TOP_HI, value[i]) * 255f * liveW + fbH * (1f - liveW);
+                out[2 * i] = (byte) Math.round(Math.min(255f, Math.max(0f, v)));
+                out[2 * i + 1] = (byte) Math.round(Math.min(255f, Math.max(0f, hgt)));
             }
         }
         return out;
