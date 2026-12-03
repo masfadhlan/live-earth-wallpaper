@@ -21,7 +21,8 @@ var DEFAULT_LON = 112.7521;
 var USE_GPS     = true;   // coba lokasi HP dulu (kalau gagal pakai default)
 var GLOBE_SIZE  = 0.86;   // ukuran bumi (proporsi lebar layar)
 var GLOBE_Y     = 0.50;   // posisi vertikal (0 = atas, 1 = bawah)
-var CLOUDS      = 0.9;    // ketebalan awan (0 = tanpa awan, 1 = penuh)
+var CLOUDS      = 0.9;   // ketebalan awan (0 = tanpa awan, 1 = penuh)
+var RELIEF      = 3.0;   // kekuatan relief pegunungan (0 = datar)
 /* ================================================================ */
 
 /* Textures: NASA Blue Marble (day), NASA Earth at Night / Black Marble (city lights), clouds */
@@ -29,6 +30,8 @@ var DAY_SRC    = "textures/day.jpg";
 var LIGHTS_SRC = "textures/lights.jpg";
 var GLOW_SRC   = "textures/glow.jpg";
 var CLOUD_SRC  = "textures/clouds.jpg";
+var HEIGHT_SRC = "textures/height.jpg";   // elevation (relief)
+var LAND_SRC   = "textures/land.jpg";     // land/water mask (sun glint)
 
 var q = new URLSearchParams(location.search);
 var lat = parseFloat(q.get('lat')), lon = parseFloat(q.get('lon'));
@@ -61,8 +64,8 @@ var VS = "attribute vec2 p;varying vec2 uv;void main(){uv=p;gl_Position=vec4(p,0
 var FS = `
 precision highp float;
 varying vec2 uv;
-uniform sampler2D dayT, lightsT, glowT, cloudT;
-uniform float cloudAmt;
+uniform sampler2D dayT, lightsT, glowT, cloudT, heightT, landT;
+uniform float bump, cloudAmt;
 uniform vec2 res; uniform float rad; uniform vec2 ctr;
 uniform vec3 E, N, F, S;
 const float PI = 3.14159265;
@@ -87,8 +90,22 @@ void main(){
     float cl = texture2D(cloudT,t).r;
     cl = smoothstep(.12,.85,cl)*cloudAmt*smoothstep(.97,.82,abs(w.z));  // hide polar seams
     float l = dot(w,S);                       // sine of sun elevation
+    // terrain relief: tilt the surface normal by the elevation gradient (stronger at low sun)
+    vec3 eE = normalize(vec3(-w.y, w.x, 0.) + vec3(1e-5,0.,0.));
+    vec3 eN = cross(w, eE);
+    vec2 du = vec2(1.5/4096., 0.), dv = vec2(0., 1.5/2048.);
+    float hE = texture2D(heightT,t+du).r, hW = texture2D(heightT,t-du).r;
+    float hN = texture2D(heightT,t-dv).r, hS = texture2D(heightT,t+dv).r;
+    float cosLat = max(sqrt(1.-w.z*w.z), .08);
+    vec3 nrm = normalize(w - bump*((hE-hW)/cosLat*eE + (hN-hS)*eN));
+    float ln = dot(nrm,S);
+    // sun glint on open water
+    float land = texture2D(landT,t).r;
+    vec3 Hv = normalize(S + F);
+    float sp = max(dot(w,Hv),0.);
+    vec3 glint = vec3(1.,.92,.78)*(pow(sp,120.)*1.2 + pow(sp,14.)*.07)*(1.-land)*smoothstep(0.,.12,l);
     float dayAmt = smoothstep(-.06,.14,l);
-    vec3 lit = day*(0.06 + 1.05*pow(max(l,0.),.75));
+    vec3 lit = day*(0.06 + 1.05*pow(max(ln,0.),.75)) + glint;
     vec3 twi = vec3(1.,.5,.2)*exp(-pow((l+.01)/.045,2.))*.10;
     vec3 nightBase = day*vec3(.03,.045,.12) + vec3(.003,.005,.018);
 
@@ -147,12 +164,12 @@ function tex(src,unit,name){
     gl.uniform1i(U(name),unit);loaded++;draw();};
   img.src=src;
 }
-tex(DAY_SRC,0,'dayT');tex(LIGHTS_SRC,1,'lightsT');tex(GLOW_SRC,2,'glowT');tex(CLOUD_SRC,3,'cloudT');
+tex(DAY_SRC,0,'dayT');tex(LIGHTS_SRC,1,'lightsT');tex(GLOW_SRC,2,'glowT');tex(CLOUD_SRC,3,'cloudT');tex(HEIGHT_SRC,4,'heightT');tex(LAND_SRC,5,'landT');
 
 function P(la,lo){return[Math.cos(la)*Math.cos(lo),Math.cos(la)*Math.sin(lo),Math.sin(la)];}
 
 function draw(){
-  if(loaded<4)return;
+  if(loaded<6)return;
   var dpr=Math.min(window.devicePixelRatio||1,3);
   var W=Math.round(cv.clientWidth*dpr),H=Math.round(cv.clientHeight*dpr);
   if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H;}
@@ -161,6 +178,7 @@ function draw(){
   var s=subsolar(timeOverride||new Date());
   gl.uniform2f(U('res'),W,H);
   gl.uniform1f(U('cloudAmt'),CLOUDS);
+  gl.uniform1f(U('bump'),RELIEF);
   gl.uniform1f(U('rad'),Math.min(W,H*0.95)*GLOBE_SIZE/2);
   gl.uniform2f(U('ctr'),W/2,H*(1-GLOBE_Y));
   gl.uniform3fv(U('E'),[-Math.sin(lo),Math.cos(lo),0]);

@@ -31,4 +31,5 @@ Edit bagian `PENGATURAN` di `index.html`: lokasi default, ukuran/posisi bumi, da
 - Bumi siang: NASA Blue Marble (via [three-globe](https://github.com/vasturiano/three-globe))
 - Lampu kota: NASA Black Marble 2016 (grayscale, 3 km), file asli di `source/`
 - Awan: [Solar System Scope](https://www.solarsystemscope.com/textures/) (CC BY 4.0, berbasis data NASA)
+- Relief pegunungan & masker darat/laut (kilau matahari di laut): tekstur bump/roughness Bumi dari contoh [three.js](https://github.com/mrdoob/three.js/tree/dev/examples/textures/planets) (berbasis data NASA)
 - Posisi matahari: rumus pendekatan NOAA

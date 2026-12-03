@@ -40,11 +40,12 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
     private volatile boolean clockCenter = false;
     public void setClockCenter(boolean c) { clockCenter = c; }
     static final float CLOUDS = 0.9f;      // 0 = none, 1 = full
+    static final float RELIEF = 3.0f;      // mountain relief strength, 0 = flat
     // ====================
 
     private static final String TAG = "LiveEarth";
-    private static final String[] TEX = {"day.jpg", "lights.jpg", "glow.jpg", "clouds.jpg"};
-    private static final String[] SAMPLERS = {"dayT", "lightsT", "glowT", "cloudT"};
+    private static final String[] TEX = {"day.jpg", "lights.jpg", "glow.jpg", "clouds.jpg", "height.jpg", "land.jpg"};
+    private static final String[] SAMPLERS = {"dayT", "lightsT", "glowT", "cloudT", "heightT", "landT"};
 
     private static final String VS =
             "attribute vec2 p;varying vec2 uv;void main(){uv=p;gl_Position=vec4(p,0.,1.);}";
@@ -52,8 +53,8 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
     private static final String FS =
             "precision highp float;\n" +
             "varying vec2 uv;\n" +
-            "uniform sampler2D dayT, lightsT, glowT, cloudT;\n" +
-            "uniform float cloudAmt, cloudLive;\n" +
+            "uniform sampler2D dayT, lightsT, glowT, cloudT, heightT, landT;\n" +
+            "uniform float bump, cloudAmt, cloudLive;\n" +
             "uniform vec2 res; uniform float rad; uniform vec2 ctr;\n" +
             "uniform vec3 E, N, F, S;\n" +
             "const float PI = 3.14159265;\n" +
@@ -78,8 +79,22 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
             "    float cl = texture2D(cloudT,t).r;\n" +
             "    cl = (cloudLive > .5 ? cl : smoothstep(.12,.85,cl))*cloudAmt*smoothstep(.97,.82,abs(w.z));\n" +
             "    float l = dot(w,S);\n" +
+            "    // terrain relief: tilt the surface normal by the elevation gradient (stronger at low sun)\n" +
+            "    vec3 eE = normalize(vec3(-w.y, w.x, 0.) + vec3(1e-5,0.,0.));\n" +
+            "    vec3 eN = cross(w, eE);\n" +
+            "    vec2 du = vec2(1.5/4096., 0.), dv = vec2(0., 1.5/2048.);\n" +
+            "    float hE = texture2D(heightT,t+du).r, hW = texture2D(heightT,t-du).r;\n" +
+            "    float hN = texture2D(heightT,t-dv).r, hS = texture2D(heightT,t+dv).r;\n" +
+            "    float cosLat = max(sqrt(1.-w.z*w.z), .08);\n" +
+            "    vec3 nrm = normalize(w - bump*((hE-hW)/cosLat*eE + (hN-hS)*eN));\n" +
+            "    float ln = dot(nrm,S);\n" +
+            "    // sun glint on open water\n" +
+            "    float land = texture2D(landT,t).r;\n" +
+            "    vec3 Hv = normalize(S + F);\n" +
+            "    float sp = max(dot(w,Hv),0.);\n" +
+            "    vec3 glint = vec3(1.,.92,.78)*(pow(sp,120.)*1.2 + pow(sp,14.)*.07)*(1.-land)*smoothstep(0.,.12,l);\n" +
             "    float dayAmt = smoothstep(-.06,.14,l);\n" +
-            "    vec3 lit = day*(0.06 + 1.05*pow(max(l,0.),.75));\n" +
+            "    vec3 lit = day*(0.06 + 1.05*pow(max(ln,0.),.75)) + glint;\n" +
             "    vec3 twi = vec3(1.,.5,.2)*exp(-pow((l+.01)/.045,2.))*.10;\n" +
             "    vec3 nightBase = day*vec3(.03,.045,.12) + vec3(.003,.005,.018);\n" +
             "    float rnd = fract(sin(dot(floor(t*vec2(683.,341.)),vec2(12.9898,78.233)))*43758.55);\n" +
@@ -304,6 +319,7 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
         u1("rad", Math.min(width, height * 0.95f) * v[0] / 2f);
         u2("ctr", width * v[1], height * (1f - v[2]));
         u1("cloudAmt", CLOUDS);
+        u1("bump", RELIEF);
         u1("cloudLive", cloudsAreLive ? 1f : 0f);
         u3("E", -Math.sin(lo), Math.cos(lo), 0);
         u3("N", -Math.sin(la) * Math.cos(lo), -Math.sin(la) * Math.sin(lo), Math.cos(la));
