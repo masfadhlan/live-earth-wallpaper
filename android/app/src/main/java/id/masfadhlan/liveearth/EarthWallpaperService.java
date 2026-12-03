@@ -148,7 +148,7 @@ public class EarthWallpaperService extends WallpaperService {
             if (!isPreview() && isLocked()) renderer.setPose(LOCK);
 
             glView = new WallpaperGLSurfaceView(EarthWallpaperService.this);
-            glView.setEGLContextClientVersion(2);
+            glView.setEGLContextClientVersion(3);   // ES 3: ETC2 textures, derivatives
             glView.setPreserveEGLContextOnPause(true);
             glView.setRenderer(renderer);
             glView.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);

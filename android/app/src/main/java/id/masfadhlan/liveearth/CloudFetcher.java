@@ -35,7 +35,7 @@ final class CloudFetcher {
             + "&WIDTH=" + Store.CLOUD_W + "&HEIGHT=" + Store.CLOUD_H
             + "&FORMAT=image/png&TRANSPARENT=true";
 
-    static final long WIFI_INTERVAL = 3600_000L;         // hourly on Wi-Fi
+    static final long WIFI_INTERVAL = 3600_000L;         // hourly on Wi-Fi (~4-6 MB at 4096 px)
     static final long CELL_INTERVAL = 3 * 3600_000L;     // every 3 h on mobile data (if allowed)
     static final long RETRY_AFTER_FAIL = 15 * 60_000L;
 
@@ -71,13 +71,15 @@ final class CloudFetcher {
                 HttpURLConnection con = (HttpURLConnection) new URL(URL_IR).openConnection();
                 con.setConnectTimeout(20_000);
                 con.setReadTimeout(60_000);
-                con.setRequestProperty("User-Agent", "LiveEarthWallpaper/1.1 (personal Android wallpaper)");
+                con.setRequestProperty("User-Agent", "LiveEarthWallpaper/1.8 (personal Android wallpaper)");
                 int code = con.getResponseCode();
                 String type = con.getContentType();
                 String warning = con.getHeaderField("Warning");
                 if (code != 200 || type == null || !type.startsWith("image/")) {
                     throw new Exception("HTTP " + code + " " + type);
                 }
+                // static map first (used near the poles), while memory is still free
+                byte[] fallback = staticClouds(c);
                 byte[] png;
                 try (InputStream in = con.getInputStream()) { png = readAll(in); }
                 frame = frameTime(warning);
@@ -87,17 +89,23 @@ final class CloudFetcher {
                 o.inPremultiplied = false;
                 o.inScaled = false;
                 Bitmap bmp = BitmapFactory.decodeByteArray(png, 0, png.length, o);
+                png = null;
                 if (bmp == null) throw new Exception("gambar tidak terbaca");
                 if (bmp.getWidth() != Store.CLOUD_W || bmp.getHeight() != Store.CLOUD_H) {
                     Bitmap s = Bitmap.createScaledBitmap(bmp, Store.CLOUD_W, Store.CLOUD_H, true);
                     bmp.recycle();
                     bmp = s;
                 }
-                int[] px = new int[Store.CLOUD_W * Store.CLOUD_H];
-                bmp.getPixels(px, 0, Store.CLOUD_W, 0, 0, Store.CLOUD_W, Store.CLOUD_H);
-                bmp.recycle();
-
-                byte[] clouds = CloudProcessor.process(px, Store.CLOUD_W, Store.CLOUD_H, staticClouds(c));
+                final Bitmap src = bmp;
+                byte[] clouds;
+                try {
+                    // row by row: the full image is never copied into a second array
+                    clouds = CloudProcessor.process(
+                            (y, dst) -> src.getPixels(dst, 0, Store.CLOUD_W, 0, y, Store.CLOUD_W, 1),
+                            Store.CLOUD_W, Store.CLOUD_H, fallback);
+                } finally {
+                    src.recycle();
+                }
                 File tmp = new File(c.getFilesDir(), "clouds_live.tmp");
                 try (FileOutputStream out = new FileOutputStream(tmp)) { out.write(clouds); }
                 if (!tmp.renameTo(Store.cloudFile(c))) throw new Exception("gagal menyimpan");
@@ -120,7 +128,7 @@ final class CloudFetcher {
     private static byte[] staticClouds(Context c) {
         try (InputStream in = c.getAssets().open("clouds.jpg")) {
             BitmapFactory.Options o = new BitmapFactory.Options();
-            o.inSampleSize = 2;   // 4096 -> 2048
+            o.inSampleSize = Math.max(1, 4096 / Store.CLOUD_W);
             Bitmap b = BitmapFactory.decodeStream(in, null, o);
             if (b == null) return null;
             if (b.getWidth() != Store.CLOUD_W) {
@@ -128,17 +136,19 @@ final class CloudFetcher {
                 b.recycle();
                 b = s;
             }
-            int n = Store.CLOUD_W * Store.CLOUD_H;
-            int[] px = new int[n];
-            b.getPixels(px, 0, Store.CLOUD_W, 0, 0, Store.CLOUD_W, Store.CLOUD_H);
-            b.recycle();
-            byte[] out = new byte[n];
-            for (int i = 0; i < n; i++) {
-                // same contrast curve the shader applies to the static map: smoothstep(.12,.85)
-                float v = ((px[i] >> 16) & 255) / 255f;
-                float t = Math.min(1f, Math.max(0f, (v - .12f) / .73f));
-                out[i] = (byte) Math.round(t * t * (3 - 2 * t) * 255f);
+            int w = Store.CLOUD_W, h = Store.CLOUD_H;
+            int[] row = new int[w];
+            byte[] out = new byte[w * h];
+            for (int y = 0; y < h; y++) {
+                b.getPixels(row, 0, w, 0, y, w, 1);
+                for (int x = 0; x < w; x++) {
+                    // same contrast curve the shader applies to the static map: smoothstep(.12,.85)
+                    float v = ((row[x] >> 16) & 255) / 255f;
+                    float t = Math.min(1f, Math.max(0f, (v - .12f) / .73f));
+                    out[y * w + x] = (byte) Math.round(t * t * (3 - 2 * t) * 255f);
+                }
             }
+            b.recycle();
             return out;
         } catch (Exception e) {
             return null;

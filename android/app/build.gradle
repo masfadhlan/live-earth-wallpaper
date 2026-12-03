@@ -10,8 +10,8 @@ android {
         applicationId 'id.masfadhlan.liveearth'
         minSdk 24
         targetSdk 34
-        versionCode 8
-        versionName '1.7'
+        versionCode 9
+        versionName '1.8'
     }
 
     buildTypes {
@@ -32,6 +32,6 @@ android {
     }
 
     androidResources {
-        noCompress 'jpg'
+        noCompress 'jpg', 'etc2'   // etc2 is memory-mapped straight from the APK
     }
 }

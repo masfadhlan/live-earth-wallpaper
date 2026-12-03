@@ -63,7 +63,11 @@ var gl = cv.getContext('webgl', { antialias: true, preserveDrawingBuffer: true }
 var VS = "attribute vec2 p;varying vec2 uv;void main(){uv=p;gl_Position=vec4(p,0.,1.);}";
 // Shared with the Android app: android/app/src/main/assets/earth.frag
 var FS = (function(){ var x = new XMLHttpRequest();
-  x.open('GET', 'android/app/src/main/assets/earth.frag', false); x.send(); return x.responseText; })();
+  x.open('GET', 'android/app/src/main/assets/earth.frag', false); x.send();
+  gl.getExtension('OES_standard_derivatives');
+  return '#extension GL_OES_standard_derivatives : enable\nprecision highp float;\n'
+       + '#define IN varying\n#define TEX texture2D\n#define FRAG gl_FragColor\n' + x.responseText; })();
+var ANISO = gl.getExtension('EXT_texture_filter_anisotropic');
 
 function sh(t, s){var o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);
   if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(o);return o;}
@@ -83,6 +87,11 @@ function tex(src,unit,name){
     if(img.width>max){var c=document.createElement('canvas');c.width=max;c.height=max/2;
       c.getContext('2d').drawImage(img,0,0,max,max/2);src=c;}
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,src);
+    if(unit===0){   // day map: mipmapped (the shader handles the date-line seam)
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+      if(ANISO) gl.texParameterf(gl.TEXTURE_2D,ANISO.TEXTURE_MAX_ANISOTROPY_EXT,4);
+    } else
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.REPEAT);

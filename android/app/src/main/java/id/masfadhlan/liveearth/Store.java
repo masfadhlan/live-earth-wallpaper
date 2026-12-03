@@ -10,7 +10,7 @@ final class Store {
     private Store() {}
 
     static final double DEFAULT_LAT = -7.2575, DEFAULT_LON = 112.7521;   // Surabaya
-    static final int CLOUD_W = 2048, CLOUD_H = 1024;
+    static final int CLOUD_W = 4096, CLOUD_H = 2048;
 
     static SharedPreferences prefs(Context c) {
         return c.getApplicationContext().getSharedPreferences("liveearth", Context.MODE_PRIVATE);
@@ -31,7 +31,7 @@ final class Store {
     static void markLocTried(Context c) { prefs(c).edit().putLong("locTried", System.currentTimeMillis()).apply(); }
 
     /** Processed live cloud map: CLOUD_W x CLOUD_H pixels, 2 bytes each (opacity, top height). */
-    static File cloudFile(Context c) { return new File(c.getFilesDir(), "clouds_live2.bin"); }
+    static File cloudFile(Context c) { return new File(c.getFilesDir(), "clouds_live3.bin"); }
     static long cloudFetched(Context c) { return prefs(c).getLong("cloudFetched", 0); }
     static String cloudFrame(Context c) { return prefs(c).getString("cloudFrame", ""); }
     static long cloudTried(Context c) { return prefs(c).getLong("cloudTried", 0); }

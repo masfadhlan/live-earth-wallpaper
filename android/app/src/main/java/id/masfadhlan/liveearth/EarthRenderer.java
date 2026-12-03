@@ -3,11 +3,14 @@ package id.masfadhlan.liveearth;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.content.res.AssetFileDescriptor;
 import android.opengl.GLES20;
+import android.opengl.GLES30;
 import android.opengl.GLSurfaceView;
 import android.opengl.GLUtils;
 import android.util.Log;
 
+import java.io.FileInputStream;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -47,8 +50,12 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
     private static final String[] TEX = {"day.jpg", "lights.jpg", "glow.jpg", "clouds.jpg", "height.jpg", "land.jpg"};
     private static final String[] SAMPLERS = {"dayT", "lightsT", "glowT", "cloudT", "heightT", "landT"};
 
+    // OpenGL ES 3: needed for ETC2-compressed 8K textures and screen-space derivatives in the shader
     private static final String VS =
-            "attribute vec2 p;varying vec2 uv;void main(){uv=p;gl_Position=vec4(p,0.,1.);}";
+            "#version 300 es\nin vec2 p; out vec2 uv; void main(){uv=p;gl_Position=vec4(p,0.,1.);}";
+    private static final String FS_PRELUDE =
+            "#version 300 es\nprecision highp float;\n#define IN in\n#define TEX texture\n"
+            + "out vec4 fragOut;\n#define FRAG fragOut\n";
 
     // Fragment shader lives in assets/earth.frag (shared with the web version)
     private String loadShader() {
@@ -57,10 +64,10 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
             byte[] buf = new byte[8192];
             int n;
             while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
-            return bo.toString("UTF-8");
+            return FS_PRELUDE + bo.toString("UTF-8");
         } catch (Exception e) {
             Log.e(TAG, "shader missing", e);
-            return "precision mediump float;void main(){gl_FragColor=vec4(0.);}";
+            return FS_PRELUDE + "IN vec2 uv; void main(){FRAG=vec4(0.);}";
         }
     }
 
@@ -149,6 +156,10 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_REPEAT);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+            if (i == 0 && uploadDay8k(maxSize[0])) {   // 8K compressed day map with mipmaps
+                GLES20.glUniform1i(GLES20.glGetUniformLocation(program, SAMPLERS[i]), i);
+                continue;
+            }
             if (i == 3) {   // clouds: live satellite map if we have a fresh one
                 GLES20.glUniform1i(GLES20.glGetUniformLocation(program, SAMPLERS[i]), i);
                 uploadClouds(maxSize[0]);
@@ -156,14 +167,59 @@ public class EarthRenderer implements GLSurfaceView.Renderer {
             }
             Bitmap bmp = load(TEX[i], maxSize[0]);
             if (bmp != null) {
-                if (i == 0) {
+                if (i == 0) {   // fallback 4K day map, mipmapped on the GPU
                     GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0);
+                    GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);
+                    useMipmaps();
                 } else {
                     uploadLuminance(bmp);
                 }
                 bmp.recycle();
             }
             GLES20.glUniform1i(GLES20.glGetUniformLocation(program, SAMPLERS[i]), i);
+        }
+    }
+
+    /**
+     * Day map: 8192x4096 ETC2 with a full mip chain (~22 MB on the GPU instead of ~128 MB raw).
+     * File layout (little-endian): "ETC2", width, height, levels, then per level: w, h, size, data.
+     */
+    private boolean uploadDay8k(int maxSize) {
+        if (maxSize < 8192) return false;
+        try (AssetFileDescriptor afd = context.getAssets().openFd("day8k.etc2");
+             FileInputStream fis = new FileInputStream(afd.getFileDescriptor())) {
+            ByteBuffer b = fis.getChannel().map(java.nio.channels.FileChannel.MapMode.READ_ONLY,
+                    afd.getStartOffset(), afd.getLength());
+            b.order(ByteOrder.LITTLE_ENDIAN);
+            if (b.get() != 'E' || b.get() != 'T' || b.get() != 'C' || b.get() != '2') return false;
+            b.getInt(); b.getInt();
+            int levels = b.getInt();
+            GLES20.glGetError();
+            for (int lv = 0; lv < levels; lv++) {
+                int w = b.getInt(), h = b.getInt(), size = b.getInt();
+                ByteBuffer level = b.slice();
+                level.limit(size);
+                GLES30.glCompressedTexImage2D(GLES20.GL_TEXTURE_2D, lv, GLES30.GL_COMPRESSED_RGB8_ETC2,
+                        w, h, 0, size, level);
+                b.position(b.position() + size);
+            }
+            if (GLES20.glGetError() != GLES20.GL_NO_ERROR) return false;
+            useMipmaps();
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "8K day map unavailable, using 4K", e);
+            return false;
+        }
+    }
+
+    /** Trilinear filtering plus a little anisotropy (sharper toward the globe's edge). */
+    private static void useMipmaps() {
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR);
+        String ext = GLES20.glGetString(GLES20.GL_EXTENSIONS);
+        if (ext != null && ext.contains("GL_EXT_texture_filter_anisotropic")) {
+            float[] max = new float[1];
+            GLES20.glGetFloatv(0x84FF, max, 0);                       // MAX_TEXTURE_MAX_ANISOTROPY_EXT
+            GLES20.glTexParameterf(GLES20.GL_TEXTURE_2D, 0x84FE, Math.min(4f, max[0]));   // TEXTURE_MAX_ANISOTROPY_EXT
         }
     }
 

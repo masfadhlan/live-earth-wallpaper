@@ -70,7 +70,7 @@ public class SetWallpaperActivity extends Activity {
         root.addView(button("Perbarui lokasi & awan sekarang", v -> refreshNow()));
 
         Switch cell = new Switch(this);
-        cell.setText("Unduh awan juga pakai data seluler (±1–2 MB tiap 3 jam)");
+        cell.setText("Unduh awan juga pakai data seluler (±4–6 MB tiap 3 jam)");
         cell.setTextColor(Color.WHITE);
         cell.setChecked(Store.cellular(this));
         cell.setPadding(0, dp(12), 0, dp(12));
